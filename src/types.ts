@@ -2,156 +2,128 @@ import { Time } from 'lightweight-charts';
 
 export type TradeType = 'Long' | 'Short';
 
-export interface DrawingPoint {
-  time: Time;
-  price: number;
-}
-
-export interface Drawing {
-  id: string;
-  type: string;
-  points: DrawingPoint[];
-  color: string;
-  fillColor?: string;
-  lineWidth?: number;
-  lineStyle?: 'solid' | 'dashed' | 'dotted';
-  text?: string;
-  textSize?: number;
-  symbol?: string;
-  stopLoss?: number;
-  takeProfit?: number;
-  entryPrice?: number;
-  visible?: boolean;
-  locked?: boolean;
-}
-
-export interface TradingSession {
-  id: string;
-  name: string;
-  enabled: boolean;
-  startTime: string; // HH:mm
-  endTime: string; // HH:mm
-  color: string;
-  showRange: boolean;
-  showTrendline: boolean;
-  showMean: boolean;
-  showVWAP: boolean;
-  showMaxMin: boolean;
-}
-
-export type IndicatorType = 'SMA' | 'EMA' | 'RSI' | 'MACD' | 'BollingerBands' | 'SESSIONS';
-
-export interface IndicatorConfig {
-  id: string;
-  type: IndicatorType;
-  params: Record<string, any>;
-  color: string;
-  visible: boolean;
-}
-
-export interface ActivePosition {
-  id: string;
-  type: 'Long' | 'Short';
-  orderType: 'Market' | 'Limit' | 'Stop' | 'Buy Limit' | 'Sell Limit' | 'Buy Stop' | 'Sell Stop';
-  status: 'pending' | 'active' | 'closed';
-  asset: string;
-  entryPrice: number;
-  actualEntryPrice?: number;
-  lots: number;
-  sl: number;
-  tp: number;
-  entryTime: number;
-  exitTime?: number;
-  exitPrice?: number;
-  pnl?: number;
-}
-
 export interface Strategy {
   id: string;
-  user_id: string;
+  user_id?: string;
+  userId?: string;
   name: string;
-  created_at: string;
-  timing?: string;
-  timezone?: string;
+  description?: string;
   entry_criteria?: string;
   exit_criteria?: string;
-  notes?: string;
-}
-
-export interface LoungeMessage {
-  id: string;
-  created_at: string;
-  user_id: string;
-  sender_name: string;
-  text: string;
-  type: 'text' | 'trade' | 'image';
-  is_admin: boolean;
-  trade_data?: any;
-  image_url?: string;
+  risk_rules?: string;
+  timing?: string;
+  timezone?: string;
+  tags?: string[];
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface Trade {
   id: string;
+  userId?: string;
   symbol: string;
   type: TradeType;
   entryPrice: number;
   exitPrice?: number;
   quantity: number;
-  entryDate: string; // ISO string
-  exitDate?: string; // ISO string
+  entryDate: string;
+  exitDate?: string;
   pnl?: number;
-  status: 'Open' | 'Closed';
+  status: 'Open' | 'Closed' | string;
   notes?: string;
   emotions?: string[];
   lessonsLearned?: string[];
-  rating?: number;
-  analysis?: {
-    preTrade?: string;
-    postTrade?: string;
-  };
+  rating?: number | null;
   riskReward?: string;
   tags?: string[];
   screenshots?: string[];
   executionChecklist?: string[];
+  analysis?: {
+    preTrade?: string;
+    postTrade?: string;
+  };
   aiSummary?: string;
-  strategyId?: string; // Relates to Strategy
-  deletedAt?: string; // When the trade was deleted/backed up
+  strategyId?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
-export type ViewType = 'Dashboard' | 'Trades' | 'Journal' | 'Analysis' | 'Performance' | 'Trade Analysis' | 'Traders Lounge' | 'Tools' | 'Settings' | 'AI Report' | 'Market' | 'AI Assistant' | 'Backtesting';
+export interface LoungeMessage {
+  id: string;
+  user_id?: string;
+  userId?: string;
+  content: string;
+  text?: string;
+  type?: string;
+  sender_name?: string;
+  is_admin?: boolean;
+  created_at?: string;
+  createdAt?: string;
+  author?: string;
+  username?: string;
+  avatar_url?: string;
+  trade_id?: string;
+  trade_data?: any;
+  trade?: Trade;
+}
 
-export interface Candle {
-  time: string;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume?: number;
+export interface DrawingPoint {
+  time: string | number;
+  price: number;
+}
+
+export interface PositionToolState {
+  id: string;
+  type: 'LONG' | 'SHORT';
+  entryPrice: number;
+  entryTime: string | number;
+  tpPrice: number;
+  slPrice: number;
+  lotSize: number;
+  isActive: boolean;
+}
+
+export interface Drawing {
+  id: string;
+  session_id: string;
+  user_id: string;
+  type: 'Trend Line' | 'Horizontal Line' | 'Rectangle' | 'Text' | 'Long Position' | 'Short Position' | 'Freehand';
+  data: {
+    points: DrawingPoint[];
+    style: {
+      color: string;
+      fillColor?: string;
+      lineWidth?: number;
+      lineStyle?: 'solid' | 'dashed' | 'dotted';
+      fontSize?: number;
+    };
+    text?: string;
+  };
+  created_at: string;
 }
 
 export interface BacktestSession {
   id: string;
   user_id: string;
-  name: string;
   symbol: string;
-  market_type?: string;
   timeframe: string;
+  name: string;
   start_date: string;
   end_date: string;
   starting_balance: number;
   current_balance: number;
-  currency: string;
-  risk_per_trade_pct: number;
-  spread: number;
-  commission: number;
-  slippage: number;
-  mode: 'manual' | 'strategy';
-  status: 'active' | 'archived';
-  settings: any;
-  current_candle_time?: string;
   current_candle_index: number;
+  current_candle_time?: string;
+  status: 'active' | 'completed' | 'archived';
   created_at: string;
   updated_at: string;
+  spread: number;
+  commission: number;
+  risk_per_trade_pct: number;
+  settings?: any;
+  currency?: string;
+  slippage?: number;
+  mode?: 'manual' | 'strategy';
 }
 
 export interface SessionTrade {
@@ -160,17 +132,38 @@ export interface SessionTrade {
   user_id: string;
   symbol: string;
   side: 'buy' | 'sell';
-  status: 'open' | 'closed';
+  status: 'open' | 'closed' | string;
   entry_time: string;
-  exit_time?: string;
+  exit_time?: string | null;
   entry_price: number;
-  exit_price?: number;
+  exit_price?: number | null;
   quantity: number;
-  stop_loss?: number;
-  take_profit?: number;
-  commission: number;
-  profit: number;
-  return_pct: number;
+  stop_loss?: number | null;
+  take_profit?: number | null;
+  commission?: number;
+  profit?: number;
+  return_pct?: number;
   notes?: string;
   created_at: string;
+  updated_at: string;
 }
+
+export interface Candle {
+  time: string | number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export interface EquitySnapshot {
+  id: string;
+  session_id: string;
+  trade_id?: string;
+  time: string;
+  balance: number;
+  equity: number;
+}
+
+export type ViewType = 'Dashboard' | 'Trades' | 'Journal' | 'Analysis' | 'Performance' | 'Trade Analysis' | 'Traders Lounge' | 'Tools' | 'Settings' | 'AI Report' | 'Market' | 'AI Assistant' | 'Backtesting';

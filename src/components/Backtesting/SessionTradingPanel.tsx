@@ -1,138 +1,259 @@
-import { useState } from 'react';
-import { 
-  ArrowUpCircle, 
-  ArrowDownCircle, 
-  Target, 
-  Shield, 
-  Zap,
-  TrendingDown,
-  TrendingUp,
-  AlertCircle
-} from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Target, Shield, TrendingDown, TrendingUp } from 'lucide-react';
 import { cn, formatCurrency } from '../../lib/utils';
-import { BacktestSession } from '../../types';
 
 interface SessionTradingPanelProps {
-  session: BacktestSession;
   balance: number;
-  onTrade: (side: 'buy' | 'sell', settings: any) => void;
-  activeTradesCount: number;
-  disabled?: boolean;
+  currentPrice: number;
+  symbol: string;
+  onExecute: (params: {
+    direction: 'BUY' | 'SELL',
+    type: 'MARKET' | 'LIMIT' | 'STOP',
+    lotSize: number,
+    riskPercent: number,
+    entryPrice: number,
+    stopLoss: number | null,
+    takeProfit: number | null
+  }) => void;
+  riskPerTradePct?: number;
 }
 
 export default function SessionTradingPanel({ 
-  session, 
   balance, 
-  onTrade,
-  activeTradesCount,
-  disabled = false
+  currentPrice,
+  symbol,
+  onExecute,
+  riskPerTradePct = 1
 }: SessionTradingPanelProps) {
-  const [lots, setLots] = useState(1);
+  const [tradeType, setTradeType] = useState<'MARKET' | 'LIMIT' | 'STOP'>('MARKET');
+  const [direction, setDirection] = useState<'BUY' | 'SELL'>('BUY');
+  const [lotSize, setLotSize] = useState(0.01);
+  const [riskPercent, setRiskPercent] = useState(riskPerTradePct);
+  const [entryPrice, setEntryPrice] = useState(currentPrice);
   const [sl, setSl] = useState<number | ''>('');
   const [tp, setTp] = useState<number | ''>('');
-  const [riskPercent, setRiskPercent] = useState(session.risk_per_trade_pct || 1);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
-  const calculatePositionSize = () => {
-    // Highly simplified: just returning lots for now
-    return lots;
+  // Auto-update entry price for market orders
+  useEffect(() => {
+    if (tradeType === 'MARKET') {
+      setEntryPrice(currentPrice);
+    }
+  }, [currentPrice, tradeType]);
+
+  // Recalculate lot size when SL or risk % changes
+  useEffect(() => {
+    if (typeof sl === 'number' && sl !== 0 && entryPrice !== sl) {
+      const riskAmount = (balance * riskPercent) / 100;
+      const slDistance = Math.abs(entryPrice - sl);
+      const calculatedLots = riskAmount / (slDistance * 100000);
+      setLotSize(Number(calculatedLots.toFixed(2)));
+    }
+  }, [sl, entryPrice, riskPercent, balance]);
+
+  const isLong = direction === 'BUY';
+  const stopLossValue = typeof sl === 'number' ? sl : null;
+  const takeProfitValue = typeof tp === 'number' ? tp : null;
+  const invalidStopLoss = stopLossValue !== null && ((isLong && stopLossValue >= entryPrice) || (!isLong && stopLossValue <= entryPrice));
+  const invalidTakeProfit = takeProfitValue !== null && ((isLong && takeProfitValue <= entryPrice) || (!isLong && takeProfitValue >= entryPrice));
+  const levelsMatch = stopLossValue !== null && takeProfitValue !== null && stopLossValue === takeProfitValue;
+  const rr = stopLossValue !== null && takeProfitValue !== null && !invalidStopLoss && !invalidTakeProfit
+    ? Math.abs(takeProfitValue - entryPrice) / Math.abs(entryPrice - stopLossValue)
+    : 0;
+
+  const handleExecute = () => {
+    if (lotSize <= 0) {
+      setValidationError('Lot size must be greater than zero.');
+      return;
+    }
+    if (stopLossValue !== null && stopLossValue === entryPrice) {
+      setValidationError('Stop loss cannot equal the entry price.');
+      return;
+    }
+    if (takeProfitValue !== null && takeProfitValue === entryPrice) {
+      setValidationError('Take profit cannot equal the entry price.');
+      return;
+    }
+    if (invalidStopLoss) {
+      setValidationError(isLong ? 'For BUY, stop loss must be below entry.' : 'For SELL, stop loss must be above entry.');
+      return;
+    }
+    if (invalidTakeProfit) {
+      setValidationError(isLong ? 'For BUY, take profit must be above entry.' : 'For SELL, take profit must be below entry.');
+      return;
+    }
+    if (levelsMatch) {
+      setValidationError('Stop loss and take profit cannot be the same price.');
+      return;
+    }
+
+    setValidationError(null);
+    onExecute({
+      direction,
+      type: tradeType,
+      lotSize,
+      riskPercent,
+      entryPrice,
+      stopLoss: stopLossValue,
+      takeProfit: takeProfitValue
+    });
   };
 
+  const riskAmount = (balance * riskPercent) / 100;
+
   return (
-    <div className="space-y-8">
-       <div className="flex items-center gap-4">
-          <div className="w-10 h-10 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center">
-             <Target className="w-5 h-5 text-accent" />
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-md bg-white text-black flex items-center justify-center">
+            <Target className="w-4 h-4" />
           </div>
-          <h4 className="text-[13px] font-black text-white uppercase tracking-widest">Execution Engine</h4>
-       </div>
+          <h4 className="text-[11px] font-black text-white uppercase tracking-[4px]">Terminal</h4>
+        </div>
+        <div className="px-3 py-1 bg-white/5 rounded-lg border border-white/5 text-[9px] font-black text-white/40 uppercase tracking-widest">
+          {symbol}
+        </div>
+      </div>
 
-       <div className="grid grid-cols-2 gap-4">
-          <button 
-            onClick={() => onTrade('buy', { quantity: calculatePositionSize(), stopLoss: sl, takeProfit: tp })}
-            disabled={disabled}
-            className="group flex flex-col gap-4 p-6 bg-[#10b981]/5 border border-[#10b981]/20 rounded-3xl hover:bg-[#10b981]/10 hover:border-[#10b981]/40 transition-all text-left disabled:opacity-40 disabled:cursor-not-allowed"
+      {/* Order Type Tabs */}
+      <div className="flex p-1 bg-black/40 rounded-md border border-white/10">
+        {['MARKET', 'LIMIT', 'STOP'].map(t => (
+          <button
+            key={t}
+            onClick={() => setTradeType(t as any)}
+            className={cn(
+              "flex-1 py-2 text-[9px] font-black uppercase tracking-widest transition-all rounded-lg",
+              tradeType === t ? "bg-white text-black" : "text-white/30 hover:bg-white/10 hover:text-white"
+            )}
           >
-             <div className="w-10 h-10 rounded-xl bg-[#10b981]/20 flex items-center justify-center pnl-shadow">
-                <TrendingUp className="w-5 h-5 text-[#10b981]" />
-             </div>
-             <div className="space-y-1">
-                <span className="text-[10px] font-black text-[#10b981] uppercase tracking-widest">EXECUTE LONG</span>
-                <p className="text-[13px] font-black text-white uppercase tracking-tighter">MARKET BUY</p>
-             </div>
+            {t}
           </button>
+        ))}
+      </div>
 
-          <button 
-            onClick={() => onTrade('sell', { quantity: calculatePositionSize(), stopLoss: sl, takeProfit: tp })}
-            disabled={disabled}
-            className="group flex flex-col gap-4 p-6 bg-[#ef4444]/5 border border-[#ef4444]/20 rounded-3xl hover:bg-[#ef4444]/10 hover:border-[#ef4444]/40 transition-all text-left disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-             <div className="w-10 h-10 rounded-xl bg-[#ef4444]/20 flex items-center justify-center pnl-shadow">
-                <TrendingDown className="w-5 h-5 text-[#ef4444]" />
-             </div>
-             <div className="space-y-1">
-                <span className="text-[10px] font-black text-[#ef4444] uppercase tracking-widest">EXECUTE SHORT</span>
-                <p className="text-[13px] font-black text-white uppercase tracking-tighter">MARKET SELL</p>
-             </div>
-          </button>
-       </div>
+      {/* Direction Toggle */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          onClick={() => setDirection('BUY')}
+          className={cn(
+            "py-3 rounded-md text-[10px] font-black uppercase tracking-[3px] border transition-all flex items-center justify-center gap-2",
+            direction === 'BUY' ? "bg-white border-white text-black shadow-lg shadow-white/10" : "bg-white/5 border-white/10 text-white/40"
+          )}
+        >
+          <TrendingUp className="w-3.5 h-3.5" /> LONG
+        </button>
+        <button
+          onClick={() => setDirection('SELL')}
+          className={cn(
+            "py-3 rounded-md text-[10px] font-black uppercase tracking-[3px] border transition-all flex items-center justify-center gap-2",
+            direction === 'SELL' ? "bg-red-500 border-red-500 text-white shadow-lg shadow-red-500/10" : "bg-white/5 border-white/10 text-white/40"
+          )}
+        >
+          <TrendingDown className="w-3.5 h-3.5" /> SHORT
+        </button>
+      </div>
 
-       <div className="space-y-6 pt-6 border-t border-white/5">
+      {/* Inputs */}
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
-             <div className="flex items-center justify-between ml-1">
-                <label className="text-[9px] font-black text-text-muted uppercase tracking-widest">POSITION SIZE (UNITS)</label>
-                <span className="text-[8px] font-bold text-accent uppercase tracking-widest italic">VAL: {formatCurrency(lots * 100)} SYNC</span>
-             </div>
-             <input 
-               type="number" 
-               step="0.1"
-               value={lots}
-               onChange={e => setLots(Number(e.target.value))}
-               className="w-full bg-black/40 border border-white/10 rounded-xl p-4 text-xs font-black text-white outline-none focus:border-accent/40"
-             />
+            <label className="text-[8px] font-black text-white/20 uppercase tracking-widest ml-1">Lot Size</label>
+            <input 
+              type="number" 
+              step="0.01"
+              value={lotSize}
+              onChange={e => setLotSize(Number(e.target.value))}
+              className="w-full bg-black/40 border border-white/10 rounded-md p-3 text-[11px] font-black text-white outline-none focus:border-white/40"
+            />
           </div>
-
-          <div className="grid grid-cols-2 gap-4">
-             <div className="space-y-2">
-                <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">PROTECTION (SL)</label>
-                <input 
-                  type="number" 
-                  step="0.00001"
-                  placeholder="AUTO"
-                  value={sl}
-                  onChange={e => setSl(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl p-4 text-xs font-black text-white outline-none focus:border-red-500/40 placeholder:text-white/5"
-                />
-             </div>
-             <div className="space-y-2">
-                <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">OBJECTIVE (TP)</label>
-                <input 
-                  type="number" 
-                  step="0.00001"
-                  placeholder="AUTO"
-                  value={tp}
-                  onChange={e => setTp(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl p-4 text-xs font-black text-white outline-none focus:border-accent/40 placeholder:text-white/5"
-                />
-             </div>
+          <div className="space-y-2">
+            <label className="text-[8px] font-black text-white/20 uppercase tracking-widest ml-1">Risk %</label>
+            <input 
+              type="number" 
+              step="0.1"
+              value={riskPercent}
+              onChange={e => setRiskPercent(Number(e.target.value))}
+              className="w-full bg-black/40 border border-white/10 rounded-md p-3 text-[11px] font-black text-white outline-none focus:border-white/40"
+            />
           </div>
+        </div>
 
-          <div className="p-4 bg-purple-500/5 border border-purple-500/20 rounded-2xl flex items-center gap-4">
-             <Shield className="w-5 h-5 text-purple-400" />
-             <div>
-                <span className="text-[9px] font-black text-purple-400 uppercase tracking-widest block">DYNAMIC RISK MODEL</span>
-                <p className="text-[10px] font-medium text-white/60">Currently risking {riskPercent}% per execution</p>
-             </div>
+        <div className="space-y-2">
+          <label className="text-[8px] font-black text-white/20 uppercase tracking-widest ml-1">Entry Price</label>
+          <input 
+            type="number" 
+            step="0.00001"
+            value={entryPrice}
+            onChange={e => setEntryPrice(Number(e.target.value))}
+            readOnly={tradeType === 'MARKET'}
+            className={cn(
+              "w-full bg-black/40 border border-white/10 rounded-md p-3 text-[11px] font-black text-white outline-none focus:border-white/40",
+              tradeType === 'MARKET' && "opacity-50 cursor-not-allowed"
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <label className="text-[8px] font-black text-white/20 uppercase tracking-widest ml-1">Stop Loss</label>
+            <input 
+              type="number" 
+              step="0.00001"
+              placeholder="0.00000"
+              value={sl}
+              onChange={e => setSl(e.target.value === '' ? '' : Number(e.target.value))}
+              className="w-full bg-black/40 border border-white/10 rounded-md p-3 text-[11px] font-black text-white outline-none focus:border-red-500/40"
+            />
           </div>
-       </div>
+          <div className="space-y-2">
+            <label className="text-[8px] font-black text-white/20 uppercase tracking-widest ml-1">Take Profit</label>
+            <input 
+              type="number" 
+              step="0.00001"
+              placeholder="0.00000"
+              value={tp}
+              onChange={e => setTp(e.target.value === '' ? '' : Number(e.target.value))}
+              className="w-full bg-black/40 border border-white/10 rounded-md p-3 text-[11px] font-black text-white outline-none focus:border-white/40"
+            />
+          </div>
+        </div>
+      </div>
 
-       {activeTradesCount > 0 && (
-         <div className="p-4 bg-accent/5 border border-accent/20 rounded-2xl flex items-center gap-3 animate-pulse">
-            <AlertCircle className="w-4 h-4 text-accent" />
-            <span className="text-[9px] font-black text-accent uppercase tracking-[2px]">
-               {activeTradesCount} EXPOSURE NODE{activeTradesCount > 1 ? 'S' : ''} ACTIVE
-            </span>
-         </div>
-       )}
+      {/* Metrics */}
+      <div className="p-4 bg-white/[0.03] border border-white/10 rounded-md space-y-3">
+        <div className="flex justify-between items-center">
+          <span className="text-[8px] font-black text-white/20 uppercase tracking-widest">Risk Amount</span>
+          <span className="text-[10px] font-black text-red-500">{formatCurrency(riskAmount)}</span>
+        </div>
+        <div className="flex justify-between items-center">
+          <span className="text-[8px] font-black text-white/20 uppercase tracking-widest">Risk/Reward</span>
+          <span className="text-[10px] font-black text-white">1 : {rr.toFixed(2)}</span>
+        </div>
+      </div>
+
+      {/* Execute Button */}
+      <button 
+        onClick={handleExecute}
+        className={cn(
+          "w-full py-4 rounded-md text-[11px] font-black uppercase tracking-[4px] shadow-2xl transition-all active:scale-95",
+          direction === 'BUY' ? "bg-white text-black hover:bg-zinc-200" : "bg-red-500 text-white hover:bg-red-600"
+        )}
+      >
+        EXECUTE {direction}
+      </button>
+
+      {validationError && (
+        <div className="mt-3 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-[11px] font-bold text-red-200">
+          {validationError}
+        </div>
+      )}
+
+      <div className="flex items-center gap-3 p-4 bg-sky-500/5 border border-sky-500/10 rounded-md">
+        <Shield className="w-4 h-4 text-sky-300" />
+        <span className="text-[8px] font-black text-sky-200/60 uppercase tracking-widest leading-tight">
+          Slippage, spread, and risk are simulated inside this replay.
+        </span>
+      </div>
     </div>
   );
 }
