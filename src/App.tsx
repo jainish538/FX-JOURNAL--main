@@ -696,7 +696,7 @@ export default function App() {
       case 'Journal':
         return <JournalView trades={liveTrades} timezone={timezone} onUpdateTrade={handleSaveTrade} onDeleteTrade={handleDeleteTrade} />;
       case 'Settings':
-        return <SettingsView trades={trades} user={user} onUpdateUser={setUser} />;
+        return <SettingsView trades={trades} user={user!} onUpdateUser={setUser} />;
       case 'Backtesting':
         return <BacktestingView user={user} />;
       default:

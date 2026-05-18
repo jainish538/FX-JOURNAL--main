@@ -329,7 +329,7 @@ export default function LoungeView({ user, trades }: LoungeViewProps) {
                         {msg.sender_name}
                       </span>
                     </div>
-                    <span className="text-[9px] font-black text-text-muted uppercase tracking-widest opacity-40 mt-1">SENT AT {format(new Date(msg.created_at), 'HH:mm:ss')}</span>
+                    <span className="text-[9px] font-black text-text-muted uppercase tracking-widest opacity-40 mt-1">SENT AT {msg.created_at ? format(new Date(msg.created_at), 'HH:mm:ss') : 'N/A'}</span>
                   </div>
                 </div>
 
@@ -342,7 +342,7 @@ export default function LoungeView({ user, trades }: LoungeViewProps) {
                   {(msg.user_id === user.id || isAdmin) && (
                      <div className="absolute top-4 right-4 opacity-0 group-hover/msg:opacity-100 transition-opacity">
                         <button 
-                          onClick={() => deleteMessage(msg.id, msg.user_id)}
+                          onClick={() => deleteMessage(msg.id, msg.user_id || '')}
                           className="p-2 bg-accent-alt/10 hover:bg-accent-alt/20 rounded-xl text-accent-alt transition-all"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

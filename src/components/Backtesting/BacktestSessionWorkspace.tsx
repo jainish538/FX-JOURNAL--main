@@ -760,7 +760,7 @@ const closed = trades.filter(isTradeClosed);
     try {
       const newDrawing = await backtestSessionService.saveDrawing({
         session_id: session.id, user_id: user.id, type: activeDrawingTool,
-        points: nextPoints, style: { color: '#f8fafc', lineWidth: 1 }, text: null
+        points: nextPoints, style: { color: '#f8fafc', lineWidth: 1 }, text: undefined
       });
       setDrawings(prev => [...prev, { id: newDrawing.id, type: newDrawing.type, points: newDrawing.points, style: newDrawing.style, text: newDrawing.text }]);
       setPendingDrawingPoints([]);
