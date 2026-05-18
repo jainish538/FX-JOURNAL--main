@@ -22,7 +22,7 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: "I'm monitoring your performance. What do you need to know about your execution or the current market structure?",
+      content: "I can read your FX Journal history and help you tighten execution, risk, psychology, and backtest review. What are you working on today?",
       timestamp: new Date()
     }
   ]);
@@ -98,10 +98,10 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
                   <Bot className="w-4 h-4 text-ai-accent" />
                 </div>
                 <div>
-                  <h3 className="text-[11px] font-black text-white uppercase tracking-widest">Neural Mentor</h3>
+                  <h3 className="text-[11px] font-black text-white uppercase tracking-widest">FX Journal Mentor</h3>
                   <div className="flex items-center gap-1.5">
                     <div className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-                    <span className="text-[8px] font-black text-accent uppercase tracking-widest">Jainish v3.0</span>
+                    <span className="text-[8px] font-black text-accent uppercase tracking-widest">Personal guidance</span>
                   </div>
                 </div>
               </div>
@@ -168,7 +168,7 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                      placeholder="Ask the mentor..."
+                      placeholder="Ask about your trades, risk, or backtest..."
                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 pr-12 text-[12px] font-bold text-white placeholder:text-text-muted/40 focus:outline-none focus:border-ai-accent/40 focus:ring-1 focus:ring-ai-accent/20 transition-all"
                     />
                     <button 
@@ -180,8 +180,8 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
                     </button>
                   </div>
                   <div className="flex items-center justify-between mt-3 px-1">
-                    <span className="text-[8px] font-black text-text-muted/60 uppercase tracking-[2px]">Neural Engine Active</span>
-                    <span className="text-[8px] font-black text-ai-accent/60 uppercase tracking-[2px] animate-pulse">Encryption: AES-256</span>
+                    <span className="text-[8px] font-black text-text-muted/60 uppercase tracking-[2px]">Journal context active</span>
+                    <span className="text-[8px] font-black text-ai-accent/60 uppercase tracking-[2px] animate-pulse">AI mentor online</span>
                   </div>
                 </div>
               </>

@@ -1,11 +1,13 @@
 import { useState, useCallback } from 'react';
 import { 
   FileUp, Database, Download, Loader2, AlertCircle, 
-  CheckCircle2, Info, ChevronRight, X, Play, Settings
+  CheckCircle2, Info, X, Play, Zap
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cn } from '../../lib/utils';
 import Papa from 'papaparse';
+import { FinageService } from '../../services/finageService';
+import ChartView from './ChartView';
 
 interface FileJob {
   id: string;
@@ -28,6 +30,18 @@ const MARKET_TYPES = ['forex', 'crypto', 'indices', 'commodities', 'stocks'];
 export default function CandleImport({ user }: { user: any }) {
   const [jobs, setJobs] = useState<FileJob[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [activeTab, setActiveTab] = useState<'csv' | 'api'>('csv');
+  
+  // API Sync State
+  const [apiSymbol, setApiSymbol] = useState('EURUSD');
+  const [apiTimeframe, setApiTimeframe] = useState('H1');
+  const [apiMarketType, setApiMarketType] = useState('forex');
+  const [apiStartDate, setApiStartDate] = useState(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
+  const [apiEndDate, setApiEndDate] = useState(new Date().toISOString().split('T')[0]);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState('');
+  const [previewCandles, setPreviewCandles] = useState<any[]>([]);
+  const [previewFilename, setPreviewFilename] = useState<string>('');
 
   const downloadSample = () => {
     const csvContent = "time,open,high,low,close,volume\n" +
@@ -56,14 +70,50 @@ export default function CandleImport({ user }: { user: any }) {
 
   const detectTimeframe = (filename: string) => {
     const lower = filename.toLowerCase();
-    if (lower.includes('minute') || lower.includes('min') || lower.includes('m1')) return 'M1';
-    if (lower.includes('5minute') || lower.includes('m5')) return 'M5';
-    if (lower.includes('15minute') || lower.includes('m15')) return 'M15';
-    if (lower.includes('30minute') || lower.includes('m30')) return 'M30';
-    if (lower.includes('4hour') || lower.includes('h4')) return 'H4';
-    if (lower.includes('hour') || lower.includes('h1')) return 'H1';
-    if (lower.includes('day') || lower.includes('daily') || lower.includes('d1')) return 'D1';
+    if (lower.includes('m15') || lower.includes('15min') || lower.includes('15minute')) return 'M15';
+    if (lower.includes('m30') || lower.includes('30min') || lower.includes('30minute')) return 'M30';
+    if (lower.includes('m5') || lower.includes('5min') || lower.includes('5minute')) return 'M5';
+    if (lower.includes('m1') || lower.includes('1min') || lower.includes('minute') || lower.includes('min')) return 'M1';
+    if (lower.includes('h4') || lower.includes('4hour')) return 'H4';
+    if (lower.includes('h1') || lower.includes('1hour') || lower.includes('hour')) return 'H1';
+    if (lower.includes('d1') || lower.includes('daily') || lower.includes('day')) return 'D1';
     return 'D1';
+  };
+
+  const parsePreviewData = (file: File) => {
+    setPreviewCandles([]);
+    setPreviewFilename(file.name);
+
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      preview: 800,
+      complete: (results) => {
+        const header = results.meta.fields || [];
+        const timeKey = header.find(h => /time|date|datetime|timestamp|utc/i.test(h)) || header[0];
+        const openKey = header.find(h => /open/i.test(h)) || header[1];
+        const highKey = header.find(h => /high/i.test(h)) || header[2];
+        const lowKey = header.find(h => /low/i.test(h)) || header[3];
+        const closeKey = header.find(h => /close/i.test(h)) || header[4];
+
+        const preview = (results.data as any[])
+          .slice(0, 500)
+          .map(row => ({
+            time: row[timeKey],
+            open: parseFloat(row[openKey]),
+            high: parseFloat(row[highKey]),
+            low: parseFloat(row[lowKey]),
+            close: parseFloat(row[closeKey]),
+          }))
+          .filter(c => c.time && !Number.isNaN(c.open) && !Number.isNaN(c.high) && !Number.isNaN(c.low) && !Number.isNaN(c.close));
+
+        setPreviewCandles(preview);
+      },
+      error: (error) => {
+        console.error('CSV preview failed', error);
+        setPreviewCandles([]);
+      }
+    });
   };
 
   const handleFilesAdded = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -88,6 +138,7 @@ export default function CandleImport({ user }: { user: any }) {
     });
 
     setJobs(prev => [...prev, ...newJobs]);
+    parsePreviewData(files[0]);
     event.target.value = '';
   };
 
@@ -124,7 +175,8 @@ export default function CandleImport({ user }: { user: any }) {
 
             // Fallback to indices if headers not found explicitly but exist as positions
             if (!openKey && header.length >= 5) {
-               openKey = header[1]; highKey = header[2]; lowKey = header[3]; closeKey = header[4]; volKey = header[5];
+               openKey = header[1]; highKey = header[2]; lowKey = header[3]; closeKey = header[4]; 
+               if (header.length > 5) volKey = header[5];
             }
 
             const candles: any[] = [];
@@ -205,12 +257,15 @@ export default function CandleImport({ user }: { user: any }) {
                progress: 'Complete'
             });
 
+            resolve();
           } catch (err: any) {
              updateJob(job.id, { status: 'error', error: err.message });
+             resolve();
           }
         },
         error: (err) => {
            updateJob(job.id, { status: 'error', error: err.message });
+           resolve();
         }
       });
     });
@@ -224,6 +279,67 @@ export default function CandleImport({ user }: { user: any }) {
         }
      }
      setIsProcessing(false);
+  };
+
+  const handleApiSync = async () => {
+    if (!apiSymbol || !apiStartDate || !apiEndDate) return;
+    
+    setIsSyncing(true);
+    setSyncProgress('Initializing...');
+    
+    try {
+      const from = new Date(apiStartDate).getTime();
+      const to = new Date(apiEndDate).getTime();
+      
+      setSyncProgress(`Fetching ${apiSymbol} ${apiTimeframe} from Finage...`);
+      const candles = await FinageService.fetchHistory(
+        apiMarketType,
+        apiSymbol.toUpperCase(),
+        apiTimeframe,
+        from,
+        to
+      );
+      
+      if (candles.length === 0) {
+        throw new Error('No data returned from Finage for this range/symbol.');
+      }
+      
+      setSyncProgress(`Processing ${candles.length} candles...`);
+      
+      const dbCandles = candles.map(c => ({
+        user_id: user.id,
+        symbol: apiSymbol.toUpperCase(),
+        timeframe: apiTimeframe,
+        market_type: apiMarketType,
+        time: new Date(c.t).toISOString(),
+        open: c.o,
+        high: c.h,
+        low: c.l,
+        close: c.c,
+        volume: c.v,
+        source: 'finage_api'
+      }));
+      
+      const chunkSize = 1000;
+      for (let i = 0; i < dbCandles.length; i += chunkSize) {
+        const chunk = dbCandles.slice(i, i + chunkSize);
+        setSyncProgress(`Inserting ${i + chunk.length} / ${dbCandles.length}...`);
+        
+        const { error } = await supabase
+          .from('candles')
+          .upsert(chunk, { onConflict: 'user_id,symbol,timeframe,time' });
+          
+        if (error) throw error;
+      }
+      
+      setSyncProgress(`Successfully synced ${candles.length} candles.`);
+      setTimeout(() => setSyncProgress(''), 3000);
+    } catch (err: any) {
+      console.error(err);
+      setSyncProgress(`Error: ${err.message}`);
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   return (
@@ -260,7 +376,31 @@ export default function CandleImport({ user }: { user: any }) {
          </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
+      <div className="flex border-b border-white/5 mb-8">
+        <button 
+          onClick={() => setActiveTab('csv')}
+          className={cn(
+            "px-8 py-4 text-[10px] font-black uppercase tracking-[3px] transition-all relative",
+            activeTab === 'csv' ? "text-accent" : "text-text-muted hover:text-white"
+          )}
+        >
+          CSV Ingestion
+          {activeTab === 'csv' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-accent shadow-[0_0_10px_rgba(240,185,11,0.5)]" />}
+        </button>
+        <button 
+          onClick={() => setActiveTab('api')}
+          className={cn(
+            "px-8 py-4 text-[10px] font-black uppercase tracking-[3px] transition-all relative",
+            activeTab === 'api' ? "text-accent" : "text-text-muted hover:text-white"
+          )}
+        >
+          API Synchronization
+          {activeTab === 'api' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-accent shadow-[0_0_10px_rgba(240,185,11,0.5)]" />}
+        </button>
+      </div>
+
+      {activeTab === 'csv' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
          {/* Upload Zone */}
          <div className="lg:col-span-1 relative group h-96">
             <input 
@@ -397,8 +537,118 @@ export default function CandleImport({ user }: { user: any }) {
                   </div>
                ))
             )}
-         </div>
-      </div>
+          </div>
+          {previewCandles.length > 0 && (
+            <div className="lg:col-span-2 mt-8">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-black text-white uppercase tracking-wider">Preview candles from {previewFilename}</h4>
+                  <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest mt-1">Showing up to 500 rows for verification before upload.</p>
+                </div>
+                <div className="text-[10px] font-black uppercase tracking-[3px] text-accent">{previewCandles.length} rows loaded</div>
+              </div>
+              <div className="rounded-[2rem] border border-white/10 bg-[#030303] overflow-hidden h-[420px]">
+                <ChartView data={previewCandles} height={420} />
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="max-w-4xl mx-auto w-full">
+          <div className="bg-black/40 border border-white/10 rounded-[3rem] p-12 space-y-10">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              <div className="space-y-3">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Asset Pair</label>
+                <input 
+                  type="text" 
+                  value={apiSymbol}
+                  onChange={(e) => setApiSymbol(e.target.value.toUpperCase())}
+                  placeholder="e.g. EURUSD"
+                  className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 text-sm font-black text-white outline-none focus:border-accent/40 uppercase transition-all"
+                />
+              </div>
+              <div className="space-y-3">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Timeframe</label>
+                <select 
+                  value={apiTimeframe}
+                  onChange={(e) => setApiTimeframe(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 text-sm font-black text-white outline-none focus:border-accent/40 transition-all"
+                >
+                  {TIMEFRAMES.map(tf => <option key={tf} value={tf}>{tf}</option>)}
+                </select>
+              </div>
+              <div className="space-y-3">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Market Segment</label>
+                <select 
+                  value={apiMarketType}
+                  onChange={(e) => setApiMarketType(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 text-sm font-black text-white outline-none focus:border-accent/40 uppercase transition-all"
+                >
+                  {MARKET_TYPES.map(mt => <option key={mt} value={mt}>{mt}</option>)}
+                </select>
+              </div>
+              <div className="space-y-3">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Historical Origin</label>
+                <input 
+                  type="date" 
+                  value={apiStartDate}
+                  onChange={(e) => setApiStartDate(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 text-sm font-black text-white outline-none focus:border-accent/40 transition-all color-scheme-dark"
+                />
+              </div>
+              <div className="space-y-3">
+                <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Temporal Horizon</label>
+                <input 
+                  type="date" 
+                  value={apiEndDate}
+                  onChange={(e) => setApiEndDate(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 text-sm font-black text-white outline-none focus:border-accent/40 transition-all color-scheme-dark"
+                />
+              </div>
+              <div className="flex items-end">
+                <button 
+                  onClick={handleApiSync}
+                  disabled={isSyncing}
+                  className="w-full h-[62px] bg-accent hover:bg-accent/90 disabled:opacity-50 text-black rounded-2xl text-[11px] font-black uppercase tracking-[4px] transition-all flex items-center justify-center gap-3"
+                >
+                  {isSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4 fill-current" />}
+                  {isSyncing ? 'Synchronizing...' : 'Sync via Finage'}
+                </button>
+              </div>
+            </div>
+
+            {syncProgress && (
+              <div className={cn(
+                "p-6 rounded-2xl flex items-center gap-4 border",
+                syncProgress.startsWith('Error') ? "bg-red-500/10 border-red-500/20 text-red-500" : 
+                syncProgress.includes('Successfully') ? "bg-accent/10 border-accent/20 text-accent" :
+                "bg-white/5 border-white/10 text-white/70"
+              )}>
+                {syncProgress.startsWith('Error') ? <AlertCircle className="w-5 h-5" /> : 
+                 syncProgress.includes('Successfully') ? <CheckCircle2 className="w-5 h-5" /> :
+                 <Loader2 className="w-5 h-5 animate-spin" />}
+                <p className="text-[10px] font-black uppercase tracking-widest">{syncProgress}</p>
+              </div>
+            )}
+
+            <div className="p-8 bg-white/[0.02] border border-white/5 rounded-3xl">
+              <div className="flex gap-4 items-start">
+                <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center shrink-0">
+                  <Info className="w-5 h-5 text-accent" />
+                </div>
+                <div className="space-y-2">
+                  <h5 className="text-xs font-black text-white uppercase tracking-wider">Protocol Synchronization</h5>
+                  <p className="text-[10px] text-text-muted font-medium uppercase tracking-wider leading-relaxed opacity-60">
+                    Direct integration with Finage API allows for high-precision historical data retrieval. 
+                    Ensure your API key is correctly configured in the system environment.
+                    Free tier limits may apply to consecutive requests.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

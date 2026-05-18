@@ -1,6 +1,4 @@
-/**
- * Market Service for providing historical and real-time market data
- */
+import { FinageService, FinageCandle } from './finageService';
 
 export interface Candle {
   time: string | number;
@@ -8,14 +6,33 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
+  volume?: number;
 }
 
 export class MarketService {
   /**
+   * Fetches real historical data from Finage
+   */
+  static async fetchFinageHistory(
+    marketType: string,
+    symbol: string,
+    timeframe: string,
+    from: number,
+    to: number
+  ): Promise<Candle[]> {
+    const results = await FinageService.fetchHistory(marketType, symbol, timeframe, from, to);
+    return results.map(c => ({
+      time: c.t,
+      open: c.o,
+      high: c.h,
+      low: c.l,
+      close: c.c,
+      volume: c.v
+    }));
+  }
+
+  /**
    * Generates realistic mock historical data for backtesting
-   * @param symbol Trading pair
-   * @param count Number of candles
-   * @returns Array of candles
    */
   static generateMockHistory(symbol: string, count: number = 500): Candle[] {
     const candles: Candle[] = [];

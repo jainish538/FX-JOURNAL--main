@@ -152,6 +152,9 @@ DO $$ BEGIN DROP POLICY IF EXISTS "Users can manage own session_indicators" ON s
 CREATE POLICY "Users can manage own session_indicators" ON session_indicators FOR ALL USING (auth.uid() = user_id);
 
 -- Setup RLS Policies for candles
+DO $$ BEGIN DROP POLICY IF EXISTS "Anyone can read candles" ON candles; END $$;
+CREATE POLICY "Anyone can read candles" ON candles FOR SELECT USING (true);
+
 DO $$ BEGIN DROP POLICY IF EXISTS "Users can manage own candles" ON candles; END $$;
 CREATE POLICY "Users can manage own candles" ON candles FOR ALL USING (auth.uid() = user_id);
 

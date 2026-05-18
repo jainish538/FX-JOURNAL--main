@@ -158,9 +158,10 @@ export default function SessionToolbar({
           </button>
           <button 
             onClick={onClose}
-            className="p-3.5 bg-red-500/10 text-red-500 rounded-xl hover:bg-red-500 hover:text-white transition-all"
+            className="flex items-center gap-2 p-3.5 px-6 bg-red-500/10 text-red-500 rounded-xl hover:bg-red-500 hover:text-white transition-all text-[10px] font-black uppercase tracking-widest whitespace-nowrap"
           >
              <X className="w-5 h-5" />
+             EXIT SESSION
           </button>
        </div>
     </div>

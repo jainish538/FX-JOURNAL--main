@@ -78,7 +78,7 @@ export default function App() {
     compactMode: false
   });
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [toasts, setToasts] = useState<{id: string, message: string, type: ToastType}[]>([]);
+  const [toasts, setToasts] = useState<{ id: string, message: string, type: ToastType }[]>([]);
 
   // Command Palette Shortcut
   useEffect(() => {
@@ -105,6 +105,15 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    const handleThemeChange = (event: any) => {
+      const nextTheme = event.detail || localStorage.getItem('fx-theme') || 'Matrix Green';
+      setTheme(nextTheme);
+    };
+    window.addEventListener('fx-theme-change', handleThemeChange);
+    return () => window.removeEventListener('fx-theme-change', handleThemeChange);
+  }, []);
 
   // Expose timezone globally for components that might need it outside props
   useEffect(() => {
@@ -133,7 +142,7 @@ export default function App() {
         if (session?.user) {
           setUser(session.user);
           setAuthLoading(false);
-          
+
           // Notify parent if we are a popup
           if (window.opener) {
             try {
@@ -173,7 +182,7 @@ export default function App() {
     const initAuth = async () => {
       try {
         console.log("Initializing Auth Protocol...");
-        
+
         // Failsafe timeout: if session check takes more than 2s, resolve loading anyway
         authTimeout = setTimeout(() => {
           if (mounted && authLoading) {
@@ -187,12 +196,12 @@ export default function App() {
 
         if (error) {
           if (error.message.includes('Refresh Token') || error.message.includes('Invalid Refresh Token')) {
-             console.warn("Stale auth session detected, clearing data...");
-             await supabase.auth.signOut();
+            console.warn("Stale auth session detected, clearing data...");
+            await supabase.auth.signOut();
           }
           throw error;
         }
-        
+
         if (session?.user) {
           console.log("Active Session Detected:", session.user.email);
           setUser(session.user);
@@ -214,7 +223,7 @@ export default function App() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       console.log(`Auth Event Triggered: ${event}`, session?.user?.email);
-      
+
       if (mounted) {
         if (session?.user) {
           setUser(session.user);
@@ -265,11 +274,11 @@ export default function App() {
 
   const fetchTrades = useCallback(async () => {
     if (!user) return;
-    
+
     if (isFirstLoadRef.current) {
       setLoading(true);
     }
-    
+
     // Failsafe to ensure loading state resolves
     const timeout = setTimeout(() => {
       setLoading(false);
@@ -285,7 +294,7 @@ export default function App() {
 
       if (error) throw error;
       setDbStatus('connected');
-      
+
       const transformedData = (data || [])
         .filter((t: any) => t && t.id)
         .map((t: any) => ({
@@ -309,7 +318,7 @@ export default function App() {
           createdAt: t.created_at,
           updatedAt: t.updated_at,
         }));
-      
+
       setTrades(transformedData as Trade[]);
       isFirstLoadRef.current = false;
     } catch (err: any) {
@@ -320,7 +329,7 @@ export default function App() {
       clearTimeout(timeout);
       setLoading(false);
     }
-  }, [user]); 
+  }, [user]);
 
   useEffect(() => {
     const handleOpenSync = () => {
@@ -364,7 +373,7 @@ export default function App() {
       localStorage.setItem('fx-notif-ai', meta.notif_ai.toString());
       setAiEnabled(meta.notif_ai);
     }
-    
+
     setTerminalConfig({
       showEquityChart: meta?.show_equity_chart !== false,
       showRadar: meta?.show_radar !== false,
@@ -379,17 +388,17 @@ export default function App() {
     // Set up Real-time listener
     const channel = supabase
       .channel(`data_${user.id}`)
-      .on('postgres_changes', { 
-        event: '*', 
-        schema: 'public', 
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
         table: 'trades',
         filter: `user_id=eq.${user.id}`
       }, () => {
         fetchTrades();
       })
-      .on('postgres_changes', { 
-        event: '*', 
-        schema: 'public', 
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
         table: 'strategies',
         filter: `user_id=eq.${user.id}`
       }, () => {
@@ -410,9 +419,9 @@ export default function App() {
     // Robust session check
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError || !session || !session.user) {
-       console.error("No authenticated session for trade save.");
-       addToast("Auth session missing! We couldn't verify your identity. Try logging out and back in.", "error");
-       return;
+      console.error("No authenticated session for trade save.");
+      addToast("Auth session missing! We couldn't verify your identity. Try logging out and back in.", "error");
+      return;
     }
     const currentUser = session.user;
 
@@ -422,7 +431,7 @@ export default function App() {
       const sanitizedQuantity = Number(tradeData.quantity) || 1;
       const sanitizedEntry = Number(tradeData.entryPrice) || 0;
       const sanitizedExit = tradeData.exitPrice ? Number(tradeData.exitPrice) : undefined;
-      
+
       // Calculate P&L safely
       let pnl = undefined;
       if (sanitizedExit !== undefined) {
@@ -443,7 +452,7 @@ export default function App() {
       const transformLessons = (val: any) => {
         if (Array.isArray(val)) return val;
         if (typeof val === 'string' && val.trim()) {
-           return val.split('\n').map(s => s.trim()).filter(Boolean);
+          return val.split('\n').map(s => s.trim()).filter(Boolean);
         }
         return [];
       };
@@ -492,7 +501,7 @@ export default function App() {
           .eq('id', tradeData.id)
           .eq('user_id', currentUser.id);
         if (error) throw error;
-        
+
         let toastType: ToastType = "success";
         if (payload.status === 'Closed' && payload.pnl !== undefined) {
           toastType = payload.pnl > 0 ? 'profit' : 'loss';
@@ -503,14 +512,14 @@ export default function App() {
           .from('trades')
           .insert([{ ...payload, created_at: new Date().toISOString() }]);
         if (error) throw error;
-        
+
         let toastType: ToastType = "success";
         if (payload.status === 'Closed' && payload.pnl !== undefined) {
           toastType = payload.pnl > 0 ? 'profit' : 'loss';
         }
         addToast(payload.pnl !== undefined ? `New position recorded: ${payload.pnl > 0 ? "Profit" : "Loss"} secured` : "New position recorded in ledger", toastType);
       }
-      
+
       await fetchTrades();
       setIsModalOpen(false); // Close modal on success
       setEditingTrade(null);
@@ -526,7 +535,7 @@ export default function App() {
   const handleDeleteTrade = useCallback(async (id: string) => {
     const { data: { session } } = await supabase.auth.getSession();
     const currentUser = session?.user || user;
-    
+
     if (!currentUser) {
       addToast("Authentication session expired. Please log in again.", "error");
       return;
@@ -534,7 +543,7 @@ export default function App() {
 
     try {
       setLoading(true);
-      
+
       // Delete record from trades table
       const { data, error } = await supabase
         .from('trades')
@@ -542,23 +551,23 @@ export default function App() {
         .eq('id', id)
         .eq('user_id', currentUser.id)
         .select();
-      
+
       if (error) throw error;
-      
+
       // Update local state
       setTrades(prev => prev.filter(t => t.id !== id));
-      
+
       if (!data || data.length === 0) {
         addToast("Record protected or already removed", "error");
       } else {
         addToast("Trade successfully purged", "success");
       }
-      
+
       setIsModalOpen(false);
       setEditingTrade(null);
     } catch (error: any) {
       console.error("Critical error in handleDeleteTrade:", error);
-      
+
       // Handle the specific "relation does not exist" error which usually points to a broken trigger
       if (error.code === '42P01' && error.message?.includes('trades_backup')) {
         addToast("Database Conflict: A legacy trigger is looking for 'trades_backup'. Please delete the trigger in Supabase SQL editor.", "error");
@@ -583,10 +592,10 @@ export default function App() {
   const stats = useMemo(() => {
     const closedTrades = trades.filter(t => t.status === 'Closed');
     const openTrades = trades.filter(t => t.status === 'Open');
-    
+
     // Realized is strictly from closed trades in the DB
     const realizedPnl = closedTrades.reduce((acc, t) => acc + (t.pnl || 0), 0);
-    
+
     // Unrealized is calculated for open trades that have an exitPrice (used as current price)
     const unrealizedPnl = openTrades.reduce((acc, t) => {
       if (t.entryPrice !== undefined && t.exitPrice !== undefined) {
@@ -599,12 +608,12 @@ export default function App() {
 
     const winners = closedTrades.filter(t => (t.pnl || 0) > 0);
     const winRate = closedTrades.length > 0 ? Math.round((winners.length / closedTrades.length) * 100) : 0;
-    
-    return { 
-      totalPnl: realizedPnl + unrealizedPnl, 
-      winRate, 
-      realized: realizedPnl, 
-      unrealized: unrealizedPnl, 
+
+    return {
+      totalPnl: realizedPnl + unrealizedPnl,
+      winRate,
+      realized: realizedPnl,
+      unrealized: unrealizedPnl,
       closedCount: closedTrades.length,
       openCount: openTrades.length
     };
@@ -613,7 +622,7 @@ export default function App() {
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const query = searchQuery.toLowerCase().trim();
-    
+
     // Command Navigation Map
     const commands: Record<string, ViewType> = {
       'settings': 'Settings',
@@ -631,28 +640,28 @@ export default function App() {
     };
 
     if (commands[query]) {
-       setActiveView(commands[query]);
-       setSearchQuery('');
-       addToast(`Navigated to ${commands[query]} Protocol`, "info");
-       return;
+      setActiveView(commands[query]);
+      setSearchQuery('');
+      addToast(`Navigated to ${commands[query]} Protocol`, "info");
+      return;
     }
 
     if (query === 'new trade' || query === 'add trade' || query === 'new') {
-       handleAddNewTrade();
-       setSearchQuery('');
-       return;
+      handleAddNewTrade();
+      setSearchQuery('');
+      return;
     }
 
     if (query === 'feedback') {
-       setIsFeedbackModalOpen(true);
-       setSearchQuery('');
-       return;
+      setIsFeedbackModalOpen(true);
+      setSearchQuery('');
+      return;
     }
 
     // Default: If it looks like a symbol, switch to trades list and filter
     if (query.length >= 3 && query.length <= 10) {
-       setActiveView('Trades');
-       addToast(`Filtering and searching for ${query.toUpperCase()}...`, "info");
+      setActiveView('Trades');
+      addToast(`Filtering and searching for ${query.toUpperCase()}...`, "info");
     }
   };
 
@@ -662,8 +671,8 @@ export default function App() {
     if (loading && trades.length === 0) {
       return (
         <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
-           <Loader2 className="w-8 h-8 text-accent animate-spin" />
-           <p className="text-xs font-black uppercase tracking-widest text-text-muted">Querying Postgres...</p>
+          <Loader2 className="w-8 h-8 text-accent animate-spin" />
+          <p className="text-xs font-black uppercase tracking-widest text-text-muted">Querying Postgres...</p>
         </div>
       );
     }
@@ -694,16 +703,16 @@ export default function App() {
         return (
           <div className="flex items-center justify-center min-h-[400px] text-slate-500">
             <div className="text-center space-y-4">
-               <div className="w-16 h-16 bg-slate-900 rounded-2xl flex items-center justify-center mx-auto border border-slate-800">
-                  <span className="text-2xl">⏳</span>
-               </div>
-               <p className="font-bold text-lg text-slate-300">{activeView} module is currently under development.</p>
-               <button 
+              <div className="w-16 h-16 bg-slate-900 rounded-2xl flex items-center justify-center mx-auto border border-slate-800">
+                <span className="text-2xl">⏳</span>
+              </div>
+              <p className="font-bold text-lg text-slate-300">{activeView} module is currently under development.</p>
+              <button
                 onClick={() => setActiveView('Dashboard')}
                 className="text-blue-400 hover:underline font-bold text-sm"
-               >
-                 Back to Dashboard
-               </button>
+              >
+                Back to Dashboard
+              </button>
             </div>
           </div>
         );
@@ -725,7 +734,7 @@ export default function App() {
     <div className="w-full h-full min-h-screen bg-bg">
       <AnimatePresence mode="wait">
         {isBooting ? (
-          <motion.div 
+          <motion.div
             key="splash-boot"
             initial={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -735,7 +744,7 @@ export default function App() {
             <SplashScreen onComplete={() => setShowSplash(false)} />
           </motion.div>
         ) : !user ? (
-          <motion.div 
+          <motion.div
             key="login"
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -744,16 +753,14 @@ export default function App() {
             <Login onLoginSuccess={setUser} />
           </motion.div>
         ) : (
-          <motion.div 
+          <div
             key="app"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
             className="flex h-screen bg-bg text-text overflow-hidden font-sans w-full relative"
           >
             {/* Mobile Sidebar Overlay */}
             <AnimatePresence>
               {isSidebarOpen && (
-                <motion.div 
+                <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -764,16 +771,16 @@ export default function App() {
             </AnimatePresence>
 
             <div className={cn(
-               "fixed inset-y-0 left-0 z-50 lg:relative lg:z-0 lg:block transition-transform duration-300 transform shadow-2xl lg:shadow-none",
-               isSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+              "fixed inset-y-0 left-0 z-50 lg:relative lg:z-0 lg:block transition-transform duration-300 transform shadow-2xl lg:shadow-none",
+              isSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
             )}>
-              <Sidebar 
+              <Sidebar
                 user={user}
-                activeView={activeView} 
+                activeView={activeView}
                 onViewChange={(view) => {
                   setActiveView(view);
                   setIsSidebarOpen(false);
-                }} 
+                }}
                 onOpenFeedback={() => {
                   setIsFeedbackModalOpen(true);
                   setIsSidebarOpen(false);
@@ -787,108 +794,98 @@ export default function App() {
 
             <main className="flex-1 flex flex-col min-h-0 relative w-full overflow-hidden">
               {/* Header */}
-              <header className="h-16 border-b border-border/60 flex items-center justify-between px-4 sm:px-8 bg-bg/80 backdrop-blur-md sticky top-0 z-10 w-full">
+              <header className="h-16 border-b border-border/60 flex items-center justify-between px-4 sm:px-8 glass-effect sticky top-0 z-10 w-full">
                 <div className="flex items-center gap-4 sm:gap-10 flex-1 max-w-4xl">
-                     <div className="flex items-baseline gap-2">
-                        <span className="text-[10px] items-center gap-1.5 text-text-muted font-black uppercase tracking-[2px] hidden xl:flex">
-                          FXJ <span className="opacity-30">/</span>
-                        </span>
-                        <h1 className="text-sm font-black text-white uppercase tracking-[1px] whitespace-nowrap">{activeView}</h1>
-                     </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[10px] items-center gap-1.5 text-text-muted font-black uppercase tracking-[2px] hidden xl:flex">
+                      FX JOURNAL <span className="opacity-30">/</span>
+                    </span>
+                    <h1 className="text-sm font-black text-white uppercase tracking-[1px] whitespace-nowrap">{activeView}</h1>
+                  </div>
 
-                     <button 
-                       onClick={() => setIsSidebarOpen(true)}
-                       className="lg:hidden p-2 hover:bg-white/5 rounded-lg text-text-muted transition-colors shrink-0"
-                     >
-                       <Menu className="w-5 h-5 text-accent" />
-                     </button>
+                  <button
+                    onClick={() => setIsSidebarOpen(true)}
+                    className="lg:hidden p-2 hover:bg-white/5 rounded-lg text-text-muted transition-colors shrink-0"
+                  >
+                    <Menu className="w-5 h-5 text-accent" />
+                  </button>
 
-                     <div className="flex gap-2 sm:gap-10 shrink-0">
-                        <div className="flex flex-col gap-0.5 sm:gap-1">
-                           <span className="text-[8px] sm:text-[11px] uppercase text-text-muted tracking-[1px]">PnL</span>
-                           <span className={cn("text-[10px] sm:text-[20px] font-semibold whitespace-nowrap", stats.totalPnl >= 0 ? 'text-accent' : 'text-accent-alt')}>
-                              {formatCurrency(stats.totalPnl)}
-                           </span>
-                        </div>
-                        <div className="flex flex-col gap-0.5 sm:gap-1 hidden xs:flex">
-                           <span className="text-[8px] sm:text-[11px] uppercase text-text-muted tracking-[1px]">Win%</span>
-                           <span className="text-[10px] sm:text-[20px] font-semibold">{stats.winRate}%</span>
-                        </div>
-                     </div>
-
-                    <div onClick={() => setIsCommandPaletteOpen(true)} className="relative flex-1 max-w-sm group cursor-pointer hidden md:block">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted group-hover:text-accent transition-colors" />
-                      <div className="w-full bg-card border border-border rounded-lg py-2 pl-10 pr-4 text-[12px] font-bold tracking-tight text-text-muted/40 hover:border-accent/30 transition-all uppercase flex items-center justify-between">
-                        <span>Search or type command...</span>
-                        <div className="flex items-center gap-1 opacity-60">
-                           <span className="text-[8px] font-black bg-white/5 border border-border px-1.5 py-0.5 rounded leading-none">⌘</span>
-                           <span className="text-[8px] font-black bg-white/5 border border-border px-1.5 py-0.5 rounded leading-none">K</span>
-                        </div>
-                      </div>
+                  <div className="flex gap-2 sm:gap-10 shrink-0">
+                    <div className="flex flex-col gap-0.5 sm:gap-1">
+                      <span className="text-[8px] sm:text-[11px] uppercase text-text-muted tracking-[1px]">PnL</span>
+                      <span className={cn("text-[10px] sm:text-[20px] font-semibold whitespace-nowrap", stats.totalPnl >= 0 ? 'text-accent' : 'text-accent-alt')}>
+                        {formatCurrency(stats.totalPnl)}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-0.5 sm:gap-1 hidden xs:flex">
+                      <span className="text-[8px] sm:text-[11px] uppercase text-text-muted tracking-[1px]">Win%</span>
+                      <span className="text-[10px] sm:text-[20px] font-semibold">{stats.winRate}%</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-                    <button 
-                      onClick={handleAddNewTrade}
-                      className="bg-accent hover:opacity-90 text-black px-3 sm:px-5 py-2 sm:py-2.5 rounded-md transition-all font-semibold text-[10px] sm:text-sm active:scale-95 whitespace-nowrap"
-                    >
-                      + <span className="hidden xs:inline">NEW TRADE</span><span className="xs:hidden">TRADE</span>
-                    </button>
-                    <div className="flex items-center gap-1.5 sm:gap-4 bg-card px-3 py-1.5 rounded-lg border border-border hidden sm:flex">
-                      <div className="flex items-center gap-2 pr-3 border-r border-border">
-                         <div className={cn(
-                           "w-2 h-2 rounded-full",
-                           dbStatus === 'connected' ? "bg-accent animate-pulse shadow-[0_0_8px_var(--accent)]" : 
-                           dbStatus === 'syncing' ? "bg-blue-400 animate-pulse" : "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"
-                         )} />
-                         <span className="text-[10px] font-black text-text-muted uppercase tracking-widest hidden xl:block">
-                           {dbStatus === 'connected' ? ' Ledger Live' : dbStatus === 'syncing' ? 'Syncing...' : 'Ledger Error'}
-                         </span>
+                  <div onClick={() => setIsCommandPaletteOpen(true)} className="relative flex-1 max-w-sm group cursor-pointer hidden md:block">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted group-hover:text-accent transition-colors" />
+                    <div className="w-full bg-card border border-border rounded-lg py-2 pl-10 pr-4 text-[12px] font-bold tracking-tight text-text-muted/40 hover:border-accent/30 transition-all uppercase flex items-center justify-between">
+                      <span>Search or type command...</span>
+                      <div className="flex items-center gap-1 opacity-60">
+                        <span className="text-[8px] font-black bg-white/5 border border-border px-1.5 py-0.5 rounded leading-none">⌘</span>
+                        <span className="text-[8px] font-black bg-white/5 border border-border px-1.5 py-0.5 rounded leading-none">K</span>
                       </div>
-                      <Clock className="w-4 h-4 text-text-muted" />
-                      <div className="flex flex-col items-start leading-none gap-0.5">
-                        <span className="text-[11px] font-medium text-text font-mono tabular-nums">
-                          {formatInTimeZone(currentTime, timezone, 'HH:mm:ss')}
-                        </span>
-                        <span className="text-[8px] font-black text-accent uppercase tracking-tighter">
-                          {timezone.split('/').pop()?.replace('_', ' ') || timezone}
-                        </span>
-                      </div>
-                    </div>
-                    
-                    <div className="h-8 w-px bg-border mx-2" />
-                    <div className="flex items-center gap-3">
-                       <div className="flex flex-col items-end hidden sm:flex">
-                          <span className="text-[10px] font-black text-text uppercase tracking-tight">
-                            {user.user_metadata?.display_name || user.email?.split('@')[0] || 'Trader'}
-                          </span>
-                          <button onClick={() => logout()} className="text-[9px] font-black text-accent hover:text-accent-alt uppercase tracking-widest transition-colors">
-                             Logout
-                          </button>
-                       </div>
-                       <div className="w-10 h-10 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center overflow-hidden">
-                          <User className="w-5 h-5 text-accent" />
-                       </div>
                     </div>
                   </div>
-                </header>
+                </div>
+
+                <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+                  <button
+                    onClick={handleAddNewTrade}
+                    className="bg-accent hover:opacity-90 text-black px-3 sm:px-5 py-2 sm:py-2.5 rounded-md transition-all font-semibold text-[10px] sm:text-sm active:scale-95 whitespace-nowrap"
+                  >
+                    + <span className="hidden xs:inline">NEW TRADE</span><span className="xs:hidden">TRADE</span>
+                  </button>
+                  <div className="flex items-center gap-3 bg-card px-3 py-1.5 rounded-lg border border-border hidden sm:flex">
+                    <Clock className="w-4 h-4 text-text-muted" />
+                    <div className="flex flex-col items-start leading-none gap-0.5">
+                      <span className="text-[11px] font-medium text-text font-mono tabular-nums">
+                        {formatInTimeZone(currentTime, timezone, 'HH:mm:ss')}
+                      </span>
+                      <span className="text-[8px] font-black text-accent uppercase tracking-tighter">
+                        {timezone.split('/').pop()?.replace('_', ' ') || timezone}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="h-8 w-px bg-border mx-2" />
+                  <div className="flex items-center gap-3">
+                    <div className="flex flex-col items-end hidden sm:flex">
+                      <span className="text-[10px] font-black text-text uppercase tracking-tight">
+                        {user.user_metadata?.display_name || user.email?.split('@')[0] || 'Trader'}
+                      </span>
+                      <button onClick={() => logout()} className="text-[9px] font-black text-accent hover:text-accent-alt uppercase tracking-widest transition-colors">
+                        Logout
+                      </button>
+                    </div>
+                    <div className="w-10 h-10 rounded-xl fx-logo-mark flex items-center justify-center overflow-hidden">
+                      <User className="w-5 h-5 text-accent" />
+                    </div>
+                  </div>
+                </div>
+              </header>
 
               <div className="flex-1 overflow-y-auto p-4 sm:p-8 custom-scrollbar relative bg-bg">
                 <div className="max-w-full lg:max-w-7xl mx-auto space-y-4 sm:space-y-6 pb-12">
                   {dbStatus === 'error' && (
                     <div className="bg-accent-alt/10 border border-accent-alt/20 p-4 rounded-xl flex items-center justify-between animate-in fade-in slide-in-from-top-4">
                       <div className="flex items-center gap-3">
-                         <div className="w-8 h-8 rounded-lg bg-accent-alt/10 flex items-center justify-center">
-                            <X className="w-4 h-4 text-accent-alt" />
-                         </div>
-                         <div className="flex flex-col">
-                            <span className="text-xs font-black text-white uppercase tracking-widest">Protocol Outage Detected</span>
-                            <span className="text-[10px] font-bold text-accent-alt/80 uppercase tracking-wider">{dbError || 'Direct Postgres connection failed.'}</span>
-                         </div>
+                        <div className="w-8 h-8 rounded-lg bg-accent-alt/10 flex items-center justify-center">
+                          <X className="w-4 h-4 text-accent-alt" />
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="text-xs font-black text-white uppercase tracking-widest">Protocol Outage Detected</span>
+                          <span className="text-[10px] font-bold text-accent-alt/80 uppercase tracking-wider">{dbError || 'Direct Postgres connection failed.'}</span>
+                        </div>
                       </div>
-                      <button 
-                        onClick={() => fetchTrades()} 
+                      <button
+                        onClick={() => fetchTrades()}
                         className="px-4 py-2 bg-accent-alt/20 hover:bg-accent-alt text-white hover:text-black rounded-lg text-[9px] font-black uppercase tracking-widest transition-all"
                       >
                         RETRY_CONNECTION
@@ -910,13 +907,13 @@ export default function App() {
                 </div>
               </div>
 
-              <TradeModal 
-                isOpen={isModalOpen} 
+              <TradeModal
+                isOpen={isModalOpen}
                 onClose={() => {
                   setIsModalOpen(false);
                   setEditingTrade(null);
-                }} 
-                onSave={handleSaveTrade} 
+                }}
+                onSave={handleSaveTrade}
                 onDelete={async (id) => {
                   await handleDeleteTrade(id);
                   setIsModalOpen(false);
@@ -927,28 +924,26 @@ export default function App() {
                 allTrades={trades}
               />
 
-              <FeedbackModal 
+              <FeedbackModal
                 isOpen={isFeedbackModalOpen}
                 onClose={() => setIsFeedbackModalOpen(false)}
                 onSubmit={handleSendFeedback}
               />
               <ToastContainer toasts={toasts} removeToast={removeToast} />
-              
-              <CommandPalette 
+
+              <CommandPalette
                 isOpen={isCommandPaletteOpen}
                 onClose={() => setIsCommandPaletteOpen(false)}
                 onNavigate={setActiveView}
                 onTradeSelect={(t) => handleEditClick(t)}
                 trades={trades}
               />
-              
+
               <AIMentorChat trades={trades} />
             </main>
-          </motion.div>
+          </div>
         )}
       </AnimatePresence>
     </div>
   );
 }
-
-
