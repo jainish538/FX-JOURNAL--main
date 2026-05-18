@@ -9,12 +9,17 @@ import {
   Loader2,
   TrendingUp,
   Activity,
-  AlertCircle
+  AlertCircle,
+  ChevronDown
 } from 'lucide-react';
+import { FinageService } from '../../services/finageService';
 import { backtestSessionService } from '../../lib/sessionService';
 import { supabase } from '../../lib/supabase';
 import { cn, formatCurrency } from '../../lib/utils';
 import { BacktestSession } from '../../types';
+
+const pad = (value: number) => String(value).padStart(2, '0');
+const toLocalDateTime = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
 interface BacktestSessionListProps {
   user: any;
@@ -32,7 +37,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
   const [newSession, setNewSession] = useState({
     name: '',
     symbol: '',
-    timeframe: '',
+    timeframe: 'M1',
     start_date: '',
     end_date: '',
     starting_balance: 10000,
@@ -76,15 +81,17 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
     try {
       const { data, error } = await supabase
         .from('candles')
-        .select('symbol')
-        .eq('user_id', user.id);
+        .select('symbol');
       
       if (error) throw error;
 
-      const uniqueSymbols = Array.from(new Set((data || []).map(d => d.symbol))).sort((a, b) => a.localeCompare(b));
+      const dbSymbols = Array.from(new Set((data || []).map(d => d.symbol)));
+      const majors = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'BTCUSD', 'ETHUSD'];
+      const uniqueSymbols = Array.from(new Set([...dbSymbols, ...majors])).sort();
+      
       setSymbols(uniqueSymbols);
       
-      if (uniqueSymbols.length > 0) {
+      if (uniqueSymbols.length > 0 && !newSession.symbol) {
         setNewSession(prev => ({ ...prev, symbol: uniqueSymbols[0] }));
       }
     } catch (err) {
@@ -97,19 +104,20 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
       const { data, error } = await supabase
         .from('candles')
         .select('timeframe')
-        .eq('user_id', user.id)
         .eq('symbol', symbol);
       
       if (error) throw error;
 
-      const uniqueTfs = Array.from(new Set((data || []).map(d => d.timeframe)));
-      setAvailableTimeframes(uniqueTfs);
+      let uniqueTfs = Array.from(new Set((data || []).map(d => d.timeframe)));
       
-      if (uniqueTfs.length > 0) {
-        setNewSession(prev => ({ ...prev, timeframe: uniqueTfs[0] }));
-      } else {
-        setNewSession(prev => ({ ...prev, timeframe: '' }));
+      // Fallback for common assets if no data in DB
+      if (uniqueTfs.length === 0) {
+        uniqueTfs = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
       }
+
+      const defaultTf = uniqueTfs.includes('M1') ? 'M1' : uniqueTfs[0] || 'M1';
+      setAvailableTimeframes(uniqueTfs);
+      setNewSession(prev => ({ ...prev, timeframe: defaultTf }));
     } catch (err) {
       console.error("Error fetching timeframes:", err);
     }
@@ -121,7 +129,6 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
       const { data: minData } = await supabase
         .from('candles')
         .select('time')
-        .eq('user_id', user.id)
         .eq('symbol', symbol)
         .eq('timeframe', timeframe)
         .order('time', { ascending: true })
@@ -130,7 +137,6 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
       const { data: maxData } = await supabase
         .from('candles')
         .select('time')
-        .eq('user_id', user.id)
         .eq('symbol', symbol)
         .eq('timeframe', timeframe)
         .order('time', { ascending: false })
@@ -140,8 +146,18 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
         setDateRange({ min: minData[0].time, max: maxData[0].time });
         setNewSession(prev => ({
           ...prev,
-          start_date: new Date(minData[0].time).toISOString().slice(0, 16),
-          end_date: new Date(maxData[0].time).toISOString().slice(0, 16)
+          start_date: toLocalDateTime(new Date(minData[0].time)),
+          end_date: toLocalDateTime(new Date(maxData[0].time))
+        }));
+      } else {
+        // Fallback: Default to last 30 days if no data in DB
+        const now = new Date();
+        const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        setDateRange({ min: monthAgo.toISOString(), max: now.toISOString() });
+        setNewSession(prev => ({
+          ...prev,
+          start_date: toLocalDateTime(monthAgo),
+          end_date: toLocalDateTime(now)
         }));
       }
     } catch (err) {
@@ -153,21 +169,29 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
     e.preventDefault();
     setLoading(true);
     try {
+      if (!user?.id) throw new Error('User must be signed in to create a backtest session.');
+
       const normSymbol = newSession.symbol.toUpperCase().replace("-", "").replace("/", "");
       const normTimeframe = newSession.timeframe.toUpperCase();
+      const startDate = new Date(newSession.start_date).toISOString();
+      const endDate = new Date(newSession.end_date).toISOString();
+
+      if (isNaN(new Date(startDate).getTime()) || isNaN(new Date(endDate).getTime())) {
+        throw new Error('Please provide a valid start and end date for the session.');
+      }
 
       // 1. Verify data existence for range
-      const { count, error: countError } = await supabase
+      const { data: candleData, error: countError } = await supabase
         .from('candles')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', user.id)
+        .select('*', { count: 'exact' })
         .eq('symbol', normSymbol)
         .eq('timeframe', normTimeframe)
-        .gte('time', new Date(newSession.start_date).toISOString())
-        .lte('time', new Date(newSession.end_date).toISOString());
+        .gte('time', startDate)
+        .lte('time', endDate)
+        .limit(1);
 
       if (countError) throw countError;
-      if (!count || count === 0) {
+      if (!candleData || candleData.length === 0) {
         alert("No candle data found for this asset, timeframe, and date range.");
         setLoading(false);
         return;
@@ -177,6 +201,8 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
         ...newSession,
         symbol: normSymbol,
         timeframe: normTimeframe,
+        start_date: startDate,
+        end_date: endDate,
         user_id: user.id,
         current_balance: newSession.starting_balance,
         status: 'active',
@@ -188,9 +214,6 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
       onSelectSession(session.id); // Navigate to session automatically
     } catch (err: any) {
       console.error("Full session creation error:", err);
-      // Avoid generic "Failed to establish session cluster."
-      // In development or if it's a known error, we show the real error. 
-      // For general cases, give a more helpful message.
       const msg = err?.message || err?.error_description || "An unexpected error occurred while creating the backtest session.";
       alert(`Error creating session: ${msg}`);
     } finally {
@@ -218,19 +241,19 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
   }
 
   return (
-    <div className="p-10 space-y-8">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
          <div className="space-y-1">
-            <h3 className="text-xl font-black text-white uppercase tracking-tight">Active Simulation Clusters</h3>
+            <h3 className="text-xl font-black text-white uppercase tracking-[0.16em]">Backtest Sessions</h3>
             <p className="text-text-muted text-[10px] font-bold uppercase tracking-widest leading-loose">
-               Interactive workspaces for manual edge verification and behavioral analysis.
+               Glass replay workspaces for manual execution, journaling, and behavioral analysis.
             </p>
          </div>
          <button 
            onClick={() => setIsCreating(!isCreating)}
            className={cn(
-             "px-8 py-4 rounded-xl text-[10px] font-black uppercase tracking-[2px] transition-all flex items-center gap-3",
-             isCreating ? "bg-white/10 text-white" : "bg-accent text-black hover:scale-105 active:scale-95"
+             "px-6 py-3 rounded-md text-[10px] font-black uppercase tracking-[2px] transition-all flex items-center gap-3",
+             isCreating ? "bg-white/10 text-white" : "bg-white text-black hover:bg-zinc-200 active:scale-95"
            )}
          >
             {isCreating ? <Plus className="w-4 h-4 rotate-45" /> : <Plus className="w-4 h-4" />}
@@ -239,13 +262,13 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
       </div>
 
       {isCreating && (
-        <div className="bg-accent/5 border border-accent/20 rounded-[2.5rem] p-10 space-y-10 animate-in fade-in slide-in-from-top-4">
+        <div className="bg-[#0a0b0d] border border-white/10 rounded-lg p-8 space-y-8 animate-in fade-in slide-in-from-top-4">
            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-accent/20 flex items-center justify-center pnl-shadow">
-                 <Target className="w-6 h-6 text-accent" />
+              <div className="w-12 h-12 rounded-md bg-white text-black flex items-center justify-center">
+                 <Target className="w-6 h-6" />
               </div>
               <div>
-                 <h4 className="text-[13px] font-black text-white uppercase tracking-widest">Protocol Initialization</h4>
+                 <h4 className="text-[13px] font-black text-white uppercase tracking-widest">Backtest Setup</h4>
                  <p className="text-[10px] font-bold text-accent uppercase tracking-widest opacity-70">Define session parameters</p>
               </div>
            </div>
@@ -259,7 +282,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                    placeholder="E.G. GOLD SCALPING REPLAY"
                    value={newSession.name}
                    onChange={e => setNewSession({...newSession, name: e.target.value})}
-                   className="w-full bg-black/40 border border-white/10 rounded-2xl p-4 text-sm font-black text-white outline-none focus:border-accent/40 transition-all uppercase"
+                   className="w-full bg-black/40 border border-white/10 rounded-md p-4 text-sm font-black text-white outline-none focus:border-white/40 transition-all uppercase"
                  />
               </div>
 
@@ -269,7 +292,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                     <select 
                       value={newSession.symbol}
                       onChange={e => setNewSession({...newSession, symbol: e.target.value})}
-                      className="flex-1 bg-black/40 border border-white/10 rounded-2xl p-4 text-sm font-black text-white outline-none focus:border-accent/40"
+                      className="flex-1 bg-black/40 border border-white/10 rounded-md p-4 text-sm font-black text-white outline-none focus:border-white/40"
                     >
                        {symbols.length === 0 && <option value="">NO NODES FOUND</option>}
                        {symbols.map(s => <option key={s} value={s}>{s}</option>)}
@@ -277,7 +300,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                     <input 
                       type="text"
                       placeholder="OR TYPE SYMBOL..."
-                      className="w-32 bg-black/40 border border-white/10 rounded-2xl p-4 text-[10px] font-black text-white outline-none focus:border-accent/40 uppercase"
+                      className="w-32 bg-black/40 border border-white/10 rounded-md p-4 text-[10px] font-black text-white outline-none focus:border-white/40 uppercase"
                       onBlur={(e) => {
                          if (e.target.value) {
                             setNewSession(prev => ({ ...prev, symbol: e.target.value.toUpperCase() }));
@@ -294,18 +317,16 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
               </div>
 
               <div className="space-y-2">
-                 <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">Interval</label>
+                 <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">Timeframe</label>
                  <select 
                    value={newSession.timeframe}
                    onChange={e => setNewSession({...newSession, timeframe: e.target.value})}
-                   className="w-full bg-black/40 border border-white/10 rounded-2xl p-4 text-sm font-black text-white outline-none focus:border-accent/40"
+                   className="w-full bg-black/40 border border-white/10 rounded-md p-4 text-sm font-black text-white outline-none focus:border-white/40"
                  >
                     {availableTimeframes.length === 0 && <option value="">SELECT ASSET FIRST</option>}
                     {availableTimeframes.map(tf => <option key={tf} value={tf}>{tf}</option>)}
                  </select>
-                 {symbols.length > 0 && availableTimeframes.length === 0 && (
-                    <p className="text-[8px] font-bold text-accent uppercase tracking-widest mt-2">Loading available intervals...</p>
-                 )}
+                 <p className="text-[8px] font-bold text-text-muted uppercase tracking-widest mt-2">Default to 1 minute replay for fastest session load.</p>
               </div>
 
               <div className="space-y-2">
@@ -315,7 +336,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                    required
                    value={newSession.starting_balance}
                    onChange={e => setNewSession({...newSession, starting_balance: Number(e.target.value)})}
-                   className="w-full bg-black/40 border border-white/10 rounded-2xl p-4 text-sm font-black text-white outline-none focus:border-accent/40"
+                   className="w-full bg-black/40 border border-white/10 rounded-md p-4 text-sm font-black text-white outline-none focus:border-white/40"
                  />
               </div>
 
@@ -326,7 +347,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                    required
                    value={newSession.start_date}
                    onChange={e => setNewSession({...newSession, start_date: e.target.value})}
-                   className="w-full bg-black/40 border border-white/10 rounded-2xl p-4 text-[10px] font-black text-white outline-none focus:border-accent/40 uppercase"
+                   className="w-full bg-black/40 border border-white/10 rounded-md p-4 text-[10px] font-black text-white outline-none focus:border-white/40 uppercase"
                  />
                  {dateRange.min && (
                    <p className="text-[8px] font-bold text-text-muted uppercase tracking-widest ml-1 mt-1">
@@ -342,7 +363,7 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                    required
                    value={newSession.end_date}
                    onChange={e => setNewSession({...newSession, end_date: e.target.value})}
-                   className="w-full bg-black/40 border border-white/10 rounded-2xl p-4 text-[10px] font-black text-white outline-none focus:border-accent/40 uppercase"
+                   className="w-full bg-black/40 border border-white/10 rounded-md p-4 text-[10px] font-black text-white outline-none focus:border-white/40 uppercase"
                  />
                  {dateRange.max && (
                    <p className="text-[8px] font-bold text-text-muted uppercase tracking-widest ml-1 mt-1">
@@ -355,10 +376,10 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                  <button 
                    type="submit"
                    disabled={loading || symbols.length === 0}
-                   className="w-full py-5 bg-accent text-black rounded-2xl text-[11px] font-black uppercase tracking-[5px] shadow-2xl shadow-accent/20 hover:scale-[1.01] transition-all flex items-center justify-center gap-3 disabled:opacity-50"
+                   className="w-full py-5 bg-white text-black rounded-md text-[11px] font-black uppercase tracking-[5px] shadow-2xl shadow-white/10 hover:bg-zinc-200 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
                  >
                     {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Activity className="w-5 h-5" />}
-                    ESTABLISH NEURAL WORKSPACE
+                    START FX JOURNAL SESSION
                  </button>
               </div>
            </form>
@@ -370,11 +391,11 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
            <div 
              key={s.id}
              onClick={() => onSelectSession(s.id)}
-             className="bg-white/5 border border-white/10 rounded-[2.5rem] p-8 flex flex-col gap-8 group hover:bg-accent/5 hover:border-accent/20 transition-all cursor-pointer relative overflow-hidden"
+             className="bg-[#0a0b0d] border border-white/10 rounded-lg p-6 flex flex-col gap-6 group hover:bg-white/[0.04] hover:border-white/25 transition-all cursor-pointer relative overflow-hidden"
            >
               <div className="flex items-start justify-between relative z-10">
                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 bg-black border border-white/5 rounded-2xl flex items-center justify-center group-hover:bg-accent group-hover:text-black transition-all">
+                    <div className="w-12 h-12 bg-black border border-white/10 rounded-md flex items-center justify-center group-hover:bg-white group-hover:text-black transition-all">
                        <Target className="w-6 h-6" />
                     </div>
                     <div>
@@ -413,10 +434,10 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
               <div className="flex items-center justify-between pt-4 border-t border-white/5 mt-auto">
                  <div className="flex items-center gap-2">
                     <div className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-                    <span className="text-[9px] font-black text-accent uppercase tracking-widest">{s.status} NODE</span>
+                    <span className="text-[9px] font-black text-accent uppercase tracking-widest">{s.status} session</span>
                  </div>
                  <div className="flex items-center gap-2 text-text-muted text-[10px] font-black uppercase tracking-widest group-hover:text-white transition-colors">
-                    RESUME WORKSPACE
+                    RESUME SESSION
                     <ArrowRight className="w-3 h-3 group-hover:translate-x-1 transition-transform" />
                  </div>
               </div>
@@ -432,16 +453,16 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                  <TrendingUp className="w-10 h-10 text-white/20" />
               </div>
               <div className="text-center space-y-2">
-                 <h4 className="text-lg font-black text-white uppercase tracking-tight">No Active Session Nodes</h4>
+                 <h4 className="text-lg font-black text-white uppercase tracking-tight">No Backtest Sessions</h4>
                  <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest leading-relaxed">
-                    Establish a simulation cluster to begin deep behavioral analysis.
+                    Create a session to begin chart replay and trade execution practice.
                  </p>
               </div>
               <button 
                 onClick={() => setIsCreating(true)}
-                className="px-10 py-5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-2xl text-[10px] font-black uppercase tracking-[3px] text-white transition-all"
+                className="px-10 py-5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-md text-[10px] font-black uppercase tracking-[3px] text-white transition-all"
               >
-                 CREATE INITIAL NODE
+                 CREATE FIRST SESSION
               </button>
            </div>
          )}

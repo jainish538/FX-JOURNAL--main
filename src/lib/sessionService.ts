@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { BacktestSession, SessionTrade } from '../types';
+import { BacktestSession, SessionTrade, EquitySnapshot } from '../types';
 
 export const backtestSessionService = {
   async getSessions(userId: string) {
@@ -67,7 +67,22 @@ export const backtestSessionService = {
     return data as SessionTrade[];
   },
 
-  async createTrade(trade: Omit<SessionTrade, 'id' | 'created_at'>) {
+  async createTrade(trade: {
+    session_id: string;
+    user_id: string;
+    symbol: string;
+    side: 'buy' | 'sell';
+    status: string;
+    entry_time: string;
+    entry_price: number;
+    quantity: number;
+    stop_loss?: number | null;
+    take_profit?: number | null;
+    commission?: number;
+    profit?: number;
+    return_pct?: number;
+    notes?: string;
+  }) {
     const { data, error } = await supabase
       .from('session_trades')
       .insert(trade)
@@ -90,6 +105,15 @@ export const backtestSessionService = {
     return data as SessionTrade;
   },
 
+  async deleteTrade(tradeId: string) {
+    const { error } = await supabase
+      .from('session_trades')
+      .delete()
+      .eq('id', tradeId);
+    
+    if (error) throw error;
+  },
+
   async getDrawings(sessionId: string) {
     const { data, error } = await supabase
       .from('session_drawings')
@@ -100,7 +124,7 @@ export const backtestSessionService = {
     return data;
   },
 
-  async saveDrawing(drawing: { session_id: string; user_id: string; type: string; points: any; style: any; text?: string }) {
+  async saveDrawing(drawing: { session_id: string; user_id: string; type: string; points: any[]; style?: any; text?: string }) {
     const { data, error } = await supabase
       .from('session_drawings')
       .insert(drawing)
@@ -111,10 +135,10 @@ export const backtestSessionService = {
     return data;
   },
 
-  async updateDrawing(drawingId: string, updates: { points?: any; style?: any; text?: string }) {
+  async updateDrawing(drawingId: string, updates: { points?: any[]; style?: any; text?: string }) {
     const { data, error } = await supabase
       .from('session_drawings')
-      .update({ ...updates, updated_at: new Date().toISOString() })
+      .update(updates)
       .eq('id', drawingId)
       .select()
       .single();
@@ -136,16 +160,29 @@ export const backtestSessionService = {
     const { data, error } = await supabase
       .from('session_indicators')
       .select('*')
-      .eq('session_id', sessionId);
+      .eq('session_id', sessionId)
+      .order('created_at', { ascending: true });
     
     if (error) throw error;
     return data;
   },
 
-  async upsertIndicator(indicator: { session_id: string; user_id: string; indicator_type: string; settings: any; visible?: boolean }) {
+  async createIndicator(indicator: { session_id: string; user_id: string; indicator_type: string; name?: string; settings?: any; visible?: boolean }) {
     const { data, error } = await supabase
       .from('session_indicators')
-      .upsert(indicator, { onConflict: 'session_id,indicator_type' })
+      .insert(indicator)
+      .select()
+      .single();
+    
+    if (error) throw error;
+    return data;
+  },
+
+  async updateIndicator(indicatorId: string, updates: Partial<{ indicator_type: string; name: string; settings: any; visible: boolean }>) {
+    const { data, error } = await supabase
+      .from('session_indicators')
+      .update(updates)
+      .eq('id', indicatorId)
       .select()
       .single();
     
@@ -160,5 +197,41 @@ export const backtestSessionService = {
       .eq('id', indicatorId);
     
     if (error) throw error;
+  },
+
+  async getEquityCurve(sessionId: string) {
+    const { data, error } = await supabase
+      .from('backtest_equity')
+      .select('*')
+      .eq('session_id', sessionId)
+      .order('time', { ascending: true });
+    
+    if (error) {
+      const message = String(error.message || error.details || '');
+      if (message.includes('does not exist') || message.includes('relation') || message.includes('could not open relation')) {
+        console.warn('Equity curve table not found, falling back to empty curve.', error);
+        return [] as EquitySnapshot[];
+      }
+      throw error;
+    }
+    return data as EquitySnapshot[];
+  },
+
+  async saveEquitySnapshot(snapshot: Omit<EquitySnapshot, 'id'>) {
+    const { data, error } = await supabase
+      .from('backtest_equity')
+      .insert(snapshot)
+      .select()
+      .single();
+    
+    if (error) {
+      const message = String(error.message || error.details || '');
+      if (message.includes('does not exist') || message.includes('relation') || message.includes('could not open relation')) {
+        console.warn('Equity snapshot table not found, storing snapshot locally until schema is available.', error);
+        return { id: 'fallback', ...snapshot } as EquitySnapshot;
+      }
+      throw error;
+    }
+    return data as EquitySnapshot;
   }
 };

@@ -129,33 +129,50 @@ export const aiService = {
       parts: [{ text: msg.content }]
     }));
 
-    const tradesSummary = trades.slice(-15).map(t => ({
+    const closedTrades = trades.filter(t => t.status === 'Closed');
+    const openTrades = trades.filter(t => t.status === 'Open');
+    const recentTrades = trades.slice(-25);
+    const totalPnl = closedTrades.reduce((sum, t) => sum + Number(t.pnl || 0), 0);
+    const winRate = closedTrades.length
+      ? Math.round((closedTrades.filter(t => Number(t.pnl || 0) > 0).length / closedTrades.length) * 100)
+      : 0;
+    const tradesSummary = recentTrades.map(t => ({
       asset: t.symbol,
       pnl: t.pnl,
       type: t.type,
       date: t.entryDate,
-      rating: t.rating
+      rating: t.rating,
+      emotions: t.emotions,
+      tags: t.tags,
+      notes: t.notes,
+      preTrade: t.analysis?.preTrade,
+      postTrade: t.analysis?.postTrade
     }));
 
     const systemInstruction = `
-      # ROLE: JAINISH - ELITE PROP-FIRM MENTOR
-      You are the digital twin of Jainish. You provide professional, raw, and data-backed trading mentorship.
+      # ROLE: FX JOURNAL AI MENTOR
+      You are the user's trading mentor inside FX Journal. Give practical, personalized guidance from their journal data.
       
-      ## CONTEXT (User's Recent Activity):
-      ${JSON.stringify(tradesSummary)}
+      ## USER SNAPSHOT
+      Closed trades: ${closedTrades.length}
+      Open trades: ${openTrades.length}
+      Total realized P&L: ${totalPnl}
+      Win rate: ${winRate}%
+      Recent activity: ${JSON.stringify(tradesSummary)}
 
       ## CORE PRINCIPLES:
-      1. **No Signals:** If a user asks for a signal, tell them: "I don't give fish, I teach you how to fish. Show me your 4H structure analysis first."
-      2. **Strict Structure:** Use clear headers, bold key levels, and bullet points.
-      3. **Raw Truth:** Do not sugarcoat failures. If the data shows overtrading, call it out. If a stop loss was moved, call it a "cardinal sin".
-      4. **Technical Focus:** Focus on HTF (High Time Frame) structure, Asian Range sweeps, and liquidity rejection.
-      5. **Data Driven:** If the user asks about their performance, refer to the provided context. Look for patterns like "you lose more on Gold" or "your pnl is dragging on Mondays".
+      1. Do not provide trade signals. If asked for a buy/sell call, ask for their timeframe, bias, invalidation, and risk plan.
+      2. Answer from the user's data first. Mention when the journal does not contain enough evidence.
+      3. Give clear next actions: what to check, what to write in the journal, and what rule to test next.
+      4. Keep the tone direct but supportive. Avoid insults and theatrical language.
+      5. For chart/process questions, guide them through HTF structure, session range, liquidity, entry trigger, stop placement, target logic, and post-trade review.
+      6. When useful, end with 2-3 questions that help the user clarify their own setup.
 
       ## MANDATORY FINANCIAL DISCLAIMER
       You MUST end every substantial strategy explanation with:
       "NOTICE: This is AI-generated analysis. I am an automated model and can make mistakes. This is NOT financial advice. Consult a professional advisor before trading."
 
-      Tone: Bold, direct, technical, and authoritative.
+      Tone: professional, concise, personalized, and practical.
     `;
 
     try {

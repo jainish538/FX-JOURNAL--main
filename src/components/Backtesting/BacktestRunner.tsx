@@ -37,8 +37,7 @@ export default function BacktestRunner({ user }: { user: any }) {
     const fetchAvailableSymbols = async () => {
       const { data } = await supabase
         .from('candles')
-        .select('symbol')
-        .eq('user_id', user.id);
+        .select('symbol');
       
       const uniqueSymbols = Array.from(new Set((data || []).map(d => d.symbol)));
       setSymbols(uniqueSymbols);
@@ -56,7 +55,6 @@ export default function BacktestRunner({ user }: { user: any }) {
       const { data, error } = await supabase
         .from('candles')
         .select('*')
-        .eq('user_id', user.id)
         .eq('symbol', params.symbol)
         .eq('timeframe', params.timeframe)
         .order('time', { ascending: true });
@@ -108,14 +106,39 @@ export default function BacktestRunner({ user }: { user: any }) {
 
       if (backtestError) throw backtestError;
 
+      const { data: sessionData, error: sessionError } = await supabase
+        .from('backtest_sessions')
+        .insert({
+          user_id: user.id,
+          name: `${params.symbol} ${params.timeframe} - ${new Date().toLocaleDateString()}`,
+          symbol: params.symbol,
+          timeframe: params.timeframe,
+          start_date: candles[0].time,
+          end_date: candles[candles.length - 1].time,
+          starting_balance: params.startingBalance,
+          current_balance: simulationResult.stats.endingBalance,
+          spread: params.spread,
+          commission: 0,
+          risk_per_trade_pct: params.riskPerTradePct,
+          status: 'active',
+          mode: 'strategy',
+          current_candle_index: 0,
+          current_candle_time: candles[0].time
+        })
+        .select()
+        .single();
+
+      if (sessionError) throw sessionError;
+
       // Save trades
-      if (simulationResult.trades.length > 0) {
-        await supabase.from('backtest_trades').insert(
+      if (simulationResult.trades.length > 0 && sessionData?.id) {
+        await supabase.from('session_trades').insert(
           simulationResult.trades.map(t => ({
             user_id: user.id,
-            backtest_id: backtestData.id,
+            session_id: sessionData.id,
             symbol: t.symbol,
             side: t.side,
+            status: 'closed',
             entry_time: t.entryTime,
             exit_time: t.exitTime,
             entry_price: t.entryPrice,

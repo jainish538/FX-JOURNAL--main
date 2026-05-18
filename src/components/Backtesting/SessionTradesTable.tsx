@@ -16,12 +16,13 @@ import { SessionTrade, Candle } from '../../types';
 interface SessionTradesTableProps {
   trades: SessionTrade[];
   onCloseTrade: (id: string) => void;
+  onModifyTrade?: (tradeId: string, newSL: number | null, newTP: number | null) => void;
   currentCandle?: Candle;
 }
 
-export default function SessionTradesTable({ trades, onCloseTrade, currentCandle }: SessionTradesTableProps) {
-  const openTrades = trades.filter(t => t.status === 'open');
-  const closedTrades = trades.filter(t => t.status === 'closed').reverse();
+export default function SessionTradesTable({ trades, onCloseTrade, onModifyTrade, currentCandle }: SessionTradesTableProps) {
+  const openTrades = trades.filter(t => t.status === 'OPEN');
+  const closedTrades = trades.filter(t => t.status === 'CLOSED').reverse();
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -47,14 +48,16 @@ export default function SessionTradesTable({ trades, onCloseTrade, currentCandle
                   <tr className="border-b border-white/5">
                      <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">SIDE / SYMBOL</th>
                      <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">ENTRY DATA</th>
-                     <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">RUNNING P/L</th>
-                     <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">COMMANDS</th>
+                     <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">SL</th>
+                     <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">TP</th>
+                     <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">LIVE P&L</th>
+                     <th className="px-8 py-4 text-[9px] font-black text-text-muted uppercase tracking-[3px]">ACTIONS</th>
                   </tr>
                </thead>
                <tbody className="divide-y divide-white/5">
                   {openTrades.map((t) => {
                     const unrealizedProfit = currentCandle 
-                      ? (t.side === 'buy' ? (currentCandle.close - t.entry_price) : (t.entry_price - currentCandle.close)) * t.quantity
+                      ? (t.side === 'buy' ? (currentCandle.close - t.entry_price) : (t.entry_price - currentCandle.close)) * (t.quantity * 100000)
                       : 0;
 
                     return (
@@ -69,7 +72,7 @@ export default function SessionTradesTable({ trades, onCloseTrade, currentCandle
                                </div>
                                <div className="flex flex-col">
                                   <span className="text-xs font-black text-white uppercase tracking-wider">{t.symbol}</span>
-                                  <span className="text-[9px] font-medium text-text-muted uppercase tracking-widest">{t.quantity} UNITS</span>
+                                  <span className="text-[9px] font-medium text-text-muted uppercase tracking-widest">{t.quantity} lots</span>
                                </div>
                             </div>
                          </td>
@@ -86,6 +89,32 @@ export default function SessionTradesTable({ trades, onCloseTrade, currentCandle
                             </div>
                          </td>
                          <td className="px-8 py-5">
+                            <input
+                              type="number"
+                              defaultValue={t.stop_loss ?? undefined}
+                              onBlur={e => {
+                                const value = e.target.value.trim();
+                                const sl = value === '' ? null : Number.parseFloat(value);
+                                onModifyTrade?.(t.id, Number.isFinite(sl) ? sl : null, t.take_profit ?? null);
+                              }}
+                              placeholder="SL"
+                              className="w-full bg-transparent border border-white/10 rounded-lg px-3 py-2 text-[11px] text-white placeholder:text-white/30"
+                            />
+                         </td>
+                         <td className="px-8 py-5">
+                            <input
+                              type="number"
+                              defaultValue={t.take_profit ?? undefined}
+                              onBlur={e => {
+                                const value = e.target.value.trim();
+                                const tp = value === '' ? null : Number.parseFloat(value);
+                                onModifyTrade?.(t.id, t.stop_loss ?? null, Number.isFinite(tp) ? tp : null);
+                              }}
+                              placeholder="TP"
+                              className="w-full bg-transparent border border-white/10 rounded-lg px-3 py-2 text-[11px] text-white placeholder:text-white/30"
+                            />
+                         </td>
+                         <td className="px-8 py-5">
                             <div className="flex flex-col">
                                <span className={cn(
                                  "text-[15px] font-black tabular-nums tracking-tighter",
@@ -93,7 +122,7 @@ export default function SessionTradesTable({ trades, onCloseTrade, currentCandle
                                )}>
                                   {unrealizedProfit >= 0 ? '+' : ''}{formatCurrency(unrealizedProfit)}
                                </span>
-                               <span className="text-[9px] font-bold text-text-muted uppercase tracking-widest">UNCAPTURED NODE GAIN</span>
+                               <span className="text-[9px] font-bold text-text-muted uppercase tracking-widest">LIVE P&L</span>
                             </div>
                          </td>
                          <td className="px-8 py-5">
@@ -101,7 +130,7 @@ export default function SessionTradesTable({ trades, onCloseTrade, currentCandle
                               onClick={() => onCloseTrade(t.id)}
                               className="px-6 py-2.5 bg-white/5 border border-white/10 rounded-lg text-[9px] font-black text-white uppercase tracking-[2px] hover:bg-red-500 hover:text-white transition-all hover:border-red-500"
                             >
-                               CLOSE NODE
+                               CLOSE
                             </button>
                          </td>
                       </tr>

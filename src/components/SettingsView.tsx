@@ -164,6 +164,8 @@ export default function SettingsView({ trades, user, onUpdateUser }: SettingsVie
       localStorage.setItem('fx-max-dd', preferences.maxDrawdown);
       localStorage.setItem('fx-daily-loss', preferences.dailyLossLimit);
       localStorage.setItem('fx-theme', preferences.theme);
+      document.documentElement.setAttribute('data-theme', preferences.theme);
+      window.dispatchEvent(new CustomEvent('fx-theme-change', { detail: preferences.theme }));
       
       localStorage.setItem('fx-starting-balance', preferences.startingBalance);
       
@@ -545,7 +547,13 @@ export default function SettingsView({ trades, user, onUpdateUser }: SettingsVie
                      <select 
                       className="w-full bg-white/5 border border-border rounded-xl px-5 py-3.5 text-sm focus:outline-none focus:border-accent/40 transition-all font-bold uppercase tracking-wider cursor-pointer"
                       value={preferences.theme}
-                      onChange={(e) => setPreferences({ ...preferences, theme: e.target.value })}
+                      onChange={(e) => {
+                        const theme = e.target.value;
+                        setPreferences({ ...preferences, theme });
+                        localStorage.setItem('fx-theme', theme);
+                        document.documentElement.setAttribute('data-theme', theme);
+                        window.dispatchEvent(new CustomEvent('fx-theme-change', { detail: theme }));
+                      }}
                      >
                         <option value="Matrix Green">Matrix Green (Default)</option>
                         <option value="Cyber Blue">Cyber Blue</option>

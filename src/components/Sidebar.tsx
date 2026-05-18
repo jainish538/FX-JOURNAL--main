@@ -112,7 +112,7 @@ export default function Sidebar({
 
   return (
     <aside className={cn(
-      "border-r border-border/60 bg-[#050505] flex flex-col h-full shrink-0 relative overflow-hidden transition-all duration-500 ease-in-out",
+      "border-r border-border/60 glass-effect flex flex-col h-full shrink-0 relative overflow-hidden transition-all duration-500 ease-in-out",
       isCollapsed ? "w-[80px]" : "w-[260px]"
     )}>
       {/* Decorative background element */}
@@ -130,7 +130,7 @@ export default function Sidebar({
                 onClick={() => onViewChange('Dashboard')}
                 className="logo text-[15px] font-black tracking-[3px] text-white flex items-center gap-3 uppercase hover:opacity-80 transition-opacity"
               >
-                <div className="w-9 h-9 bg-black border border-accent/30 rounded-xl flex items-center justify-center pnl-shadow shrink-0">
+                  <div className="w-9 h-9 fx-logo-mark rounded-xl flex items-center justify-center pnl-shadow shrink-0">
                   <TrendingUp className="w-5 h-5 text-accent" />
                 </div>
                 <div className="flex flex-col leading-tight text-left">
@@ -145,7 +145,7 @@ export default function Sidebar({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.5 }}
                 onClick={() => onViewChange('Dashboard')}
-                className="w-10 h-10 bg-black border border-accent/30 rounded-xl flex items-center justify-center pnl-shadow shrink-0 mx-auto"
+                className="w-10 h-10 fx-logo-mark rounded-xl flex items-center justify-center pnl-shadow shrink-0 mx-auto"
               >
                 <TrendingUp className="w-5 h-5 text-accent" />
               </motion.button>
@@ -299,75 +299,12 @@ export default function Sidebar({
           {!isCollapsed && <span className="flex-1 text-left whitespace-nowrap overflow-hidden transition-all duration-300">Direct Intel</span>}
         </button>
 
-        {!isCollapsed ? (
-          <motion.div 
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mt-4 px-3 py-3 bg-white/[0.03] border border-border/40 rounded-xl space-y-3"
-          >
-             <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                   <div className="w-1.5 h-1.5 bg-accent rounded-full animate-pulse shadow-[0_0_8px_var(--accent)]" />
-                   <span className="text-[8px] font-black text-text-muted uppercase tracking-widest">LIVE DATA</span>
-                </div>
-                <div className="flex items-center gap-2">
-                   <Globe className="w-3 h-3 text-text-muted" />
-                   <span className="text-[9px] font-black text-accent uppercase tabular-nums">
-                      {timezone.split('/').pop()?.replace('_', ' ') || timezone}
-                   </span>
-                </div>
-             </div>
-             
-             <div className="pt-2 border-t border-white/5 flex flex-col gap-2">
-                <div className="flex items-center justify-between mb-1">
-                   <div className="flex items-center gap-2">
-                      <div className={cn(
-                        "w-2.5 h-2.5 rounded-lg flex items-center justify-center transition-all duration-500",
-                        localStorage.getItem('fx-mt-credentials') ? "bg-accent/20 shadow-[0_0_15px_rgba(var(--accent-rgb),0.3)]" : "bg-white/5"
-                      )}>
-                         <Globe className={cn("w-2.5 h-2.5", localStorage.getItem('fx-mt-credentials') ? "text-accent" : "text-white/20")} />
-                      </div>
-                      <span className="text-[9px] font-black text-text-muted/60 uppercase tracking-widest">MT5 Node</span>
-                   </div>
-                   <div className="flex items-center gap-1.5">
-                      <span className={cn(
-                        "text-[8px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-md border transition-all duration-500",
-                        localStorage.getItem('fx-mt-credentials') 
-                          ? "bg-accent/10 border-accent/20 text-accent" 
-                          : "bg-white/5 border-white/10 text-white/20"
-                      )}>
-                         {localStorage.getItem('fx-mt-credentials') ? 'SYNCED' : 'OFFLINE'}
-                      </span>
-                   </div>
-                </div>
-
-                {!localStorage.getItem('fx-mt-credentials') ? (
-                  <button 
-                    onClick={() => window.dispatchEvent(new CustomEvent('open-mt-sync'))}
-                    className="w-full py-3.5 bg-accent text-black rounded-xl text-[9px] font-black uppercase tracking-[0.3em] shadow-xl shadow-accent/10 hover:scale-[1.02] active:scale-95 transition-all group overflow-hidden relative"
-                  >
-                    <div className="absolute inset-0 bg-white/20 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000 skew-x-12" />
-                    CONNECT MT5
-                  </button>
-                ) : (
-                  <button 
-                    onClick={() => {
-                        localStorage.removeItem('fx-mt-credentials');
-                        window.location.reload();
-                    }}
-                    className="w-full py-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-[8px] font-black text-text-muted hover:text-white uppercase tracking-widest transition-all"
-                  >
-                    DISCONNECT NODE
-                  </button>
-                )}
-             </div>
-          </motion.div>
-        ) : (
-          <div className="mt-4 flex flex-col items-center gap-3">
-             <div className="w-2 h-2 bg-accent rounded-full animate-pulse shadow-[0_0_8px_var(--accent)]" />
-             <div className="p-1.5 bg-white/[0.03] rounded-lg border border-white/5">
-                <Globe className="w-3.5 h-3.5 text-text-muted" />
-             </div>
+        {!isCollapsed && (
+          <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+            <div className="text-[9px] font-black uppercase tracking-[0.24em] text-white/35">Focus Mode</div>
+            <div className="mt-2 text-[11px] font-semibold leading-relaxed text-white/55">
+              Journal, replay, and review stay one click away.
+            </div>
           </div>
         )}
       </div>
