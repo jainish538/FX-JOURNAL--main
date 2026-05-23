@@ -1,0 +1,7 @@
+
+> fx-journal@0.0.0 dev
+> tsx server.ts
+
+◇ injected env (4) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+[2m21:53:32[22m [36m[1m[vite][22m[39m [90m[2m(client)[22m[39m Re-optimizing dependencies because lockfile has changed
+Server running on http://localhost:3000
