@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Clock, ChevronDown, Check, BarChart3 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { SessionConfig, DEFAULT_SESSIONS, SessionIndicatorOptions } from '../../lib/sessionIndicator';
@@ -11,6 +11,17 @@ interface SessionIndicatorSettingsProps {
 }
 
 type Tab = 'Inputs' | 'Style' | 'Visibility';
+
+const UTC_OFFSETS = [
+  { label: 'UTC', value: 0 },
+  { label: 'New York (UTC-5/-4)', value: -5 },
+  { label: 'London (UTC+0/+1)', value: 0 },
+  { label: 'Dubai (UTC+4)', value: 4 },
+  { label: 'India (UTC+5:30)', value: 5.5 },
+  { label: 'Singapore (UTC+8)', value: 8 },
+  { label: 'Tokyo (UTC+9)', value: 9 },
+  { label: 'Sydney (UTC+10)', value: 10 },
+];
 
 export default function SessionIndicatorSettings({ 
   isOpen, 
@@ -28,6 +39,16 @@ export default function SessionIndicatorSettings({
   const [showRangeLabel, setShowRangeLabel] = useState(initialOptions?.showRangeLabel ?? true);
   const [showDailyDivider, setShowDailyDivider] = useState(initialOptions?.showDailyDivider ?? true);
   const [showSessionDivider, setShowSessionDivider] = useState(initialOptions?.showSessionDivider ?? false);
+
+  useEffect(() => {
+    setSessions((initialOptions?.sessions as SessionConfig[]) || DEFAULT_SESSIONS);
+    setUtcOffset(initialOptions?.utcOffset || 0);
+    setRangeTransparency(initialOptions?.rangeTransparency || 90);
+    setShowRangeOutline(initialOptions?.showRangeOutline ?? true);
+    setShowRangeLabel(initialOptions?.showRangeLabel ?? true);
+    setShowDailyDivider(initialOptions?.showDailyDivider ?? true);
+    setShowSessionDivider(initialOptions?.showSessionDivider ?? false);
+  }, [initialOptions, isOpen]);
 
   if (!isOpen) return null;
 
@@ -65,7 +86,7 @@ export default function SessionIndicatorSettings({
       <div className="relative w-full max-w-[520px] bg-[#1a1d21] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-          <h3 className="text-sm font-black uppercase tracking-widest text-white">Session Range Settings</h3>
+          <h3 className="text-sm font-black uppercase tracking-widest text-white">FXN Session Range</h3>
           <button onClick={onClose} className="text-white/30 hover:text-white transition-colors">
             <X className="w-5 h-5" />
           </button>
@@ -180,6 +201,15 @@ export default function SessionIndicatorSettings({
                       onChange={(e) => setUtcOffset(parseFloat(e.target.value))}
                       className="w-20 bg-[#2a2d35] border border-[#3a3d45] rounded-lg px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-accent/30"
                     />
+                    <select
+                      value={utcOffset}
+                      onChange={(e) => setUtcOffset(parseFloat(e.target.value))}
+                      className="min-w-[180px] bg-[#2a2d35] border border-[#3a3d45] rounded-lg px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-accent/30"
+                    >
+                      {UTC_OFFSETS.map(offset => (
+                        <option key={offset.label} value={offset.value} className="bg-[#111]">{offset.label}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 

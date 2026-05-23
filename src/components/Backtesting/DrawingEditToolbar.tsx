@@ -50,6 +50,19 @@ export default function DrawingEditToolbar({
         <option value="6">6px</option>
       </select>
 
+      {(drawing.type === 'Long Position' || drawing.type === 'Short Position') && (
+        <select
+          value={drawing.style?.widthBars || 8}
+          onChange={(e) => onUpdate({ style: { ...drawing.style, widthBars: Number(e.target.value) } })}
+          className="bg-white/5 border border-white/10 rounded-lg px-2 py-1 text-[10px] font-black text-white outline-none"
+          title="Box width (bars)"
+        >
+          {[4, 6, 8, 12, 16, 24].map((n) => (
+            <option key={n} value={n}>{n} bars</option>
+          ))}
+        </select>
+      )}
+
       <button
         onClick={() => {
           const styles: Array<'solid' | 'dashed' | 'dotted'> = ['solid', 'dashed', 'dotted'];

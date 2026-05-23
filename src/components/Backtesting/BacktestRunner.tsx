@@ -16,6 +16,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { cn, formatCurrency } from '../../lib/utils';
 import { runBacktest, BacktestResult, Candle } from '../../lib/backtestEngine';
+import { calcProfit } from '../../lib/tradeUtils';
 import ChartView from './ChartView';
 
 export default function BacktestRunner({ user }: { user: any }) {
@@ -144,7 +145,7 @@ export default function BacktestRunner({ user }: { user: any }) {
             entry_price: t.entryPrice,
             exit_price: t.exitPrice,
             quantity: t.quantity,
-            profit: t.profit,
+            profit: calcProfit(t.side, t.entryPrice, t.exitPrice, t.quantity, t.symbol),
             return_pct: t.returnPct
           }))
         );

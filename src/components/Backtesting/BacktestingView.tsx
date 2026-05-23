@@ -180,44 +180,37 @@ export default function BacktestingView({ user }: { user: any }) {
   return (
     <div className="min-h-[calc(100vh-128px)] text-zinc-100">
       <div className="mx-auto max-w-[1500px] space-y-6">
-        <section className="relative overflow-hidden rounded-lg border border-white/10 bg-[#0a0b0d] p-6 shadow-2xl">
-          <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent" />
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex items-center gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-white/25 bg-white text-black">
-                <TrendingUp className="h-6 w-6" />
+        <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0a0b0d] p-8 shadow-2xl">
+          <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/40 to-transparent" />
+          <div className="flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex items-center gap-6">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/25 bg-accent text-black shadow-[0_0_20px_rgba(34,197,94,0.3)]">
+                <TrendingUp className="h-7 w-7" />
               </div>
               <div>
-                <h2 className="text-2xl font-black uppercase tracking-[0.18em] text-white">Backtesting</h2>
-                <p className="mt-1 text-[11px] font-bold uppercase tracking-[0.28em] text-zinc-500">
-                  Replay, execute, measure, refine
+                <h2 className="text-3xl font-black uppercase tracking-[0.2em] text-white leading-none">Backtesting</h2>
+                <p className="mt-2 text-[10px] font-black uppercase tracking-[0.4em] text-zinc-500">
+                  Replay · Execute · Measure · Refine
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               {pageItems.map(item => (
                 <button
                   key={item.id}
                   onClick={() => setPage(item.id)}
                   className={cn(
-                    'h-10 rounded-md px-4 text-[11px] font-black uppercase tracking-[0.18em] transition-all flex items-center gap-2',
+                    'h-11 rounded-xl px-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all flex items-center gap-2.5',
                     page === item.id
-                      ? 'bg-white text-black shadow-lg shadow-white/10'
-                      : 'bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-white'
+                      ? 'bg-white text-black shadow-xl shadow-white/10 scale-105'
+                      : 'bg-white/[0.03] text-zinc-500 border border-white/5 hover:bg-white/[0.08] hover:text-white'
                   )}
                 >
                   <item.icon className="h-4 w-4" />
                   {item.label}
                 </button>
               ))}
-              <button
-                onClick={() => setPage('sessions')}
-                className="h-10 rounded-md bg-[#10b981] px-5 text-[11px] font-black uppercase tracking-[0.18em] text-black transition-all hover:brightness-110 flex items-center gap-2"
-              >
-                <Plus className="h-4 w-4" />
-                New Session
-              </button>
             </div>
           </div>
         </section>
@@ -250,10 +243,10 @@ function ReplayDashboard({ loading, stats, sessionsCount, onOpenSessions }: { lo
   }
 
   const trustCards = [
-    { label: 'Replay Sessions', value: String(sessionsCount), tone: 'white', sub: 'saved workspaces' },
-    { label: 'Trades Executed', value: String(stats.totalTrades || 0), tone: 'white', sub: `${stats.buyPct}% buy / ${stats.sellPct}% sell` },
-    { label: 'Win Rate', value: percent(stats.winRate), tone: 'blue', sub: 'closed trades only' },
-    { label: 'Net Result', value: formatCurrency(stats.totalPnl), tone: stats.totalPnl >= 0 ? 'green' : 'red', sub: `profit factor ${stats.profitFactor.toFixed(2)}` },
+    { label: 'REPLAY SESSIONS', value: String(sessionsCount), tone: 'white', sub: 'saved workspaces' },
+    { label: 'TRADES EXECUTED', value: String(stats.totalTrades || 0), tone: 'white', sub: `${stats.buyPct}% buy / ${stats.sellPct}% sell` },
+    { label: 'WIN RATE', value: percent(stats.winRate), tone: 'green', sub: 'closed trades only' },
+    { label: 'NET RESULT', value: formatCurrency(stats.totalPnl), tone: stats.totalPnl >= 0 ? 'green' : 'red', sub: `profit factor ${stats.profitFactor.toFixed(2)}` },
   ];
 
   return (
@@ -422,15 +415,18 @@ function ReplayChecklists() {
 
 function MetricCard({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
   return (
-    <div className="rounded-lg border border-white/10 bg-[#0a0b0d] p-5 min-h-[132px]">
-      <div className="text-[11px] uppercase tracking-[0.22em] text-zinc-500 font-black">{label}</div>
-      <div className={cn(
-        'mt-4 text-3xl font-black tabular-nums',
-        tone === 'green' && 'text-[#10b981]',
-        tone === 'red' && 'text-red-300',
-        tone === 'blue' && 'text-[#38bdf8]'
-      )}>{value}</div>
-      {sub && <div className="mt-3 text-xs font-bold text-zinc-500">{sub}</div>}
+    <div className="rounded-2xl border border-white/10 bg-[#0a0b0d] p-7 min-h-[140px] flex flex-col justify-between group hover:border-white/20 transition-all">
+      <div className="text-[10px] uppercase tracking-[0.3em] text-zinc-500 font-black">{label}</div>
+      <div className="space-y-3">
+        <div className={cn(
+          'text-3xl font-black tabular-nums transition-all group-hover:scale-105 origin-left',
+          tone === 'green' && 'text-accent',
+          tone === 'red' && 'text-red-400',
+          tone === 'blue' && 'text-[#38bdf8]',
+          tone === 'white' && 'text-white'
+        )}>{value}</div>
+        {sub && <div className="text-[9px] font-black uppercase tracking-widest text-zinc-600">{sub}</div>}
+      </div>
     </div>
   );
 }

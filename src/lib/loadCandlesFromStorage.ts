@@ -64,7 +64,7 @@ export async function loadCandlesFromStorage(
     );
 
     for (const candles of batchResults) {
-      allCandles.push(...candles);
+      appendCandles(allCandles, candles);
     }
   }
 
@@ -79,6 +79,12 @@ export async function loadCandlesFromStorage(
   candleCache.set(cacheKey, sorted);
 
   return filterByDateRange(sorted, startDate, endDate);
+}
+
+function appendCandles(target: RawCandle[], source: RawCandle[]): void {
+  for (const candle of source) {
+    target.push(candle);
+  }
 }
 
 function parseCSV(text: string): RawCandle[] {

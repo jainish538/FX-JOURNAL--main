@@ -130,11 +130,21 @@ export function CandleLoadingScreen({ progress, symbol }: {
           </div>
           <motion.span
             initial={{ opacity: 0 }}
-            animate={{ opacity: 0.4 }}
-            className="text-[8px] font-mono text-white/50 uppercase tracking-widest mt-2"
+            animate={{ opacity: 0.6 }}
+            className="text-[9px] font-mono text-[#00e5cf]/80 px-3 py-1 rounded-full border border-[#00e5cf]/20 bg-white/[0.03] uppercase tracking-[0.2em] mt-2 mb-1"
           >
             {loadingMessage}
           </motion.span>
+          <div className="flex flex-col items-center">
+            <span className="text-[12px] font-mono font-black text-white">{Math.round(progress.percent || 0)}%</span>
+            <div className="w-16 h-[2px] bg-white/5 rounded-full mt-1 overflow-hidden">
+               <motion.div 
+                 initial={{ width: 0 }}
+                 animate={{ width: `${progress.percent}%` }}
+                 className="h-full bg-accent shadow-[0_0_8px_#00e5cf]"
+               />
+            </div>
+          </div>
         </div>
       </div>
 

@@ -87,7 +87,7 @@ export interface Drawing {
   id: string;
   session_id: string;
   user_id: string;
-  type: 'Trend Line' | 'Horizontal Line' | 'Rectangle' | 'Text' | 'Long Position' | 'Short Position' | 'Freehand';
+  type: 'Trend Line' | 'Horizontal Line' | 'Horizontal Ray' | 'Vertical Line' | 'Rectangle' | 'Circle' | 'Crosshair' | 'Text' | 'Long Position' | 'Short Position' | 'Arrow' | 'Ray' | 'Fib Retracement' | 'Freehand';
   data: {
     points: DrawingPoint[];
     style: {

@@ -10,6 +10,7 @@ export interface Candle {
   volume: number;
 }
 
+const CACHE_VERSION = 'storage-v2';
 const M1_CACHE = new Map<string, Candle[]>();
 
 function openDB(): Promise<IDBDatabase> {
@@ -69,7 +70,9 @@ export interface LoadProgress {
 
 function sliceByDate(candles: Candle[], start: string, end: string): Candle[] {
   const startUnix = Math.floor(new Date(start).getTime() / 1000);
-  const endUnix = Math.floor(new Date(end + 'T23:59:59Z').getTime() / 1000);
+  const endParse = end.includes('T') ? end : `${end}T23:59:59Z`;
+  const endUnix = Math.floor(new Date(endParse).getTime() / 1000);
+
   if (candles.length === 0) return [];
 
   const firstTime = candles[0].time;
@@ -78,6 +81,7 @@ function sliceByDate(candles: Candle[], start: string, end: string): Candle[] {
 
   const startIndex = binarySearch(candles, startUnix, true);
   const endIndex = binarySearch(candles, endUnix, false);
+  
   if (startIndex < 0 || endIndex < 0 || startIndex > endIndex) return [];
   return candles.slice(startIndex, endIndex + 1);
 }
@@ -115,9 +119,8 @@ export async function loadM1Candles(
   endDate:    string,
   onProgress: (p: LoadProgress) => void
 ): Promise<Candle[]> {
-  const cacheKey = symbol.toUpperCase();
-  const startYear = new Date(startDate).getFullYear();
-  const endYear = new Date(endDate).getFullYear();
+  const normalizedSymbol = symbol.toUpperCase();
+  const cacheKey = `${CACHE_VERSION}:${normalizedSymbol}`;
 
   const cached = await getCachedCandles(cacheKey);
   if (cached) {
@@ -128,28 +131,29 @@ export async function loadM1Candles(
     }
   }
 
-  if (symbol.toUpperCase() === 'XAUUSD') {
-    try {
-      return await loadFromDB(symbol, startDate, endDate, onProgress);
-    } catch (error) {
-      console.warn('XAUUSD DB load failed, falling back to storage:', error);
-    }
+  try {
+    return await loadFromStorage(normalizedSymbol, startDate, endDate, cacheKey, onProgress);
+  } catch (storageError) {
+    console.warn(`${normalizedSymbol} storage load failed, falling back to database:`, storageError);
   }
 
-  return await loadFromStorage(symbol, startDate, endDate, onProgress);
+  return await loadFromDB(normalizedSymbol, startDate, endDate, cacheKey, onProgress);
 }
 
 async function loadFromDB(
   symbol: string,
   startDate: string,
   endDate: string,
+  cacheKey: string,
   onProgress: (p: LoadProgress) => void
 ): Promise<Candle[]> {
   onProgress({ stage: 'db', percent: 5, message: 'Connecting to database...' });
 
-  const pageSize = 5000;
+  const pageSize = 20000;
   const allCandles: Candle[] = [];
   let from = 0;
+
+  const sessionEndStr = endDate.includes('T') ? endDate : `${endDate}T23:59:59Z`;
 
   const { count, error: countError } = await supabase
     .from('candles')
@@ -157,7 +161,7 @@ async function loadFromDB(
     .eq('symbol', symbol)
     .eq('timeframe', 'M1')
     .gte('time', startDate)
-    .lte('time', `${endDate}T23:59:59Z`);
+    .lte('time', sessionEndStr);
 
   if (countError) throw new Error(`DB error: ${countError.message}`);
   const total = count ?? 0;
@@ -169,7 +173,7 @@ async function loadFromDB(
       .eq('symbol', symbol)
       .eq('timeframe', 'M1')
       .gte('time', startDate)
-      .lte('time', `${endDate}T23:59:59Z`)
+      .lte('time', sessionEndStr)
       .order('time', { ascending: true })
       .range(from, from + pageSize - 1);
 
@@ -208,7 +212,7 @@ async function loadFromDB(
 
   const sorted = allCandles.sort((a, b) => a.time - b.time);
   const deduped = sorted.filter((c, i, arr) => i === 0 || c.time !== arr[i - 1].time);
-  await setCachedCandles(symbol, deduped);
+  await setCachedCandles(cacheKey, deduped);
 
   onProgress({ stage: 'ready', percent: 100, message: `${deduped.length.toLocaleString()} candles ready` });
   return sliceByDate(deduped, startDate, endDate);
@@ -218,6 +222,7 @@ async function loadFromStorage(
   symbol: string,
   startDate: string,
   endDate: string,
+  cacheKey: string,
   onProgress: (p: LoadProgress) => void
 ): Promise<Candle[]> {
   const startYear = new Date(startDate).getFullYear();
@@ -233,7 +238,7 @@ async function loadFromStorage(
 
   onProgress({ stage: 'storage', percent: 0, message: 'Downloading storage files...' });
 
-  const batchSize = 3;
+  const batchSize = 6;
   for (let i = 0; i < urls.length; i += batchSize) {
     const batch = urls.slice(i, i + batchSize);
 
@@ -261,7 +266,9 @@ async function loadFromStorage(
     }));
 
     for (const rows of results) {
-      allCandles.push(...rows);
+       for (const candle of rows) {
+          allCandles.push(candle);
+       }
     }
   }
 
@@ -273,7 +280,7 @@ async function loadFromStorage(
 
   const sorted = allCandles.sort((a, b) => a.time - b.time);
   const deduped = sorted.filter((c, i, arr) => i === 0 || c.time !== arr[i - 1].time);
-  await setCachedCandles(symbol, deduped);
+  await setCachedCandles(cacheKey, deduped);
 
   onProgress({ stage: 'ready', percent: 100, message: `${deduped.length.toLocaleString()} candles ready` });
   return sliceByDate(deduped, startDate, endDate);
@@ -281,26 +288,30 @@ async function loadFromStorage(
 
 function parseCSVFast(text: string): Candle[] {
   const rows: Candle[] = [];
-  const lines = text.split('\n');
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   if (lines.length === 0) return rows;
 
   const header = lines[0] ?? '';
   const delim = header.includes('\t') ? '\t' : ',';
   const cols = header.toLowerCase().split(delim).map(c => c.trim());
-  const timeIdx = cols.findIndex(c => ['time', 'date', 'datetime', 'timestamp'].includes(c));
-  const openIdx = cols.findIndex(c => c === 'open');
-  const highIdx = cols.findIndex(c => c === 'high');
-  const lowIdx = cols.findIndex(c => c === 'low');
-  const closeIdx = cols.findIndex(c => c === 'close');
-  const volumeIdx = cols.findIndex(c => c === 'volume');
+  const hasHeader = cols.some(c => ['open', 'high', 'low', 'close', 'datetime', 'timestamp'].includes(c));
+  const hasSplitDateTime = !hasHeader && /^\d{4}[./-]\d{2}[./-]\d{2}$/.test((header.split(delim)[0] ?? '').trim());
+  
+  const timeIdx = hasHeader ? cols.findIndex(c => ['time', 'date', 'datetime', 'timestamp'].includes(c)) : 0;
+  const openIdx = hasHeader ? cols.findIndex(c => c === 'open') : (hasSplitDateTime ? 2 : 1);
+  const highIdx = hasHeader ? cols.findIndex(c => c === 'high') : (hasSplitDateTime ? 3 : 2);
+  const lowIdx = hasHeader ? cols.findIndex(c => c === 'low') : (hasSplitDateTime ? 4 : 3);
+  const closeIdx = hasHeader ? cols.findIndex(c => c === 'close') : (hasSplitDateTime ? 5 : 4);
+  const volumeIdx = hasHeader ? cols.findIndex(c => c === 'volume') : (hasSplitDateTime ? 6 : 5);
 
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
     const parts = line.split(delim);
     if (parts.length < 5) continue;
 
-    const timeStr = (timeIdx >= 0 ? parts[timeIdx] : parts[0])?.trim() ?? '';
+    const rawTime = (timeIdx >= 0 ? parts[timeIdx] : parts[0])?.trim() ?? '';
+    const timeStr = hasSplitDateTime ? `${rawTime} ${(parts[1] ?? '00:00').trim()}` : rawTime;
     const openStr = (openIdx >= 0 ? parts[openIdx] : parts[1])?.trim() ?? '';
     const highStr = (highIdx >= 0 ? parts[highIdx] : parts[2])?.trim() ?? '';
     const lowStr = (lowIdx >= 0 ? parts[lowIdx] : parts[3])?.trim() ?? '';
@@ -318,6 +329,7 @@ function parseCSVFast(text: string): Candle[] {
 
     if ([o, h, l, c].some(val => Number.isNaN(val))) continue;
     if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+    if (h < Math.max(o, l, c) || l > Math.min(o, h, c)) continue;
 
     rows.push({
       time: Math.floor(ms / 1000),
@@ -351,13 +363,11 @@ function parseTime(s: string): number | null {
 function normalizeTimeToUnix(raw: string): number | null {
   if (!raw) return null;
 
-  // Format: "2025-01-01 09:00:00" or "2025-01-01 09:00:00+00"
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw)) {
     const withTz = raw.endsWith('+00') ? raw : (raw.includes('+') ? raw : raw + '+00:00');
     return Math.floor(new Date(withTz.replace(' ', 'T')).getTime() / 1000);
   }
 
-  // Format: "2015.01.02 01:00"
   if (/^\d{4}\.\d{2}\.\d{2}/.test(raw)) {
     const [datePart, timePart = '00:00'] = raw.split(' ');
     const [y, m, d] = datePart.split('.');
@@ -365,12 +375,10 @@ function normalizeTimeToUnix(raw: string): number | null {
     return Math.floor(new Date(`${y}-${m}-${d}T${hh}:${mm}:00+00:00`).getTime() / 1000);
   }
 
-  // Format: ISO
   if (raw.includes('T')) {
     return Math.floor(new Date(raw).getTime() / 1000);
   }
 
-  // Format: "01/02/2015 01:00"
   if (/^\d{2}\/\d{2}\/\d{4}/.test(raw)) {
     const [datePart, timePart = '00:00'] = raw.split(' ');
     const [mm, dd, yyyy] = datePart.split('/');

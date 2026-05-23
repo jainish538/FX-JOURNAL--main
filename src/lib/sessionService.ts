@@ -78,6 +78,8 @@ export const backtestSessionService = {
     quantity: number;
     stop_loss?: number | null;
     take_profit?: number | null;
+    exit_time?: string | null;
+    exit_price?: number | null;
     commission?: number;
     profit?: number;
     return_pct?: number;

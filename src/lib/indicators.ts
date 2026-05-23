@@ -810,7 +810,8 @@ export function applyIndicator(
     case "Ichimoku":                return addIchimoku(chart, candles, options);
     case "Chart Patterns":          return addChartPatterns(chart, candles, options);
     case "Candlestick Patterns":    return addCandlestickPatterns(chart, candles);
-    case "Session Range":           return addSessionIndicator(chart, candles, options) as any;
+    case "Session Range":           return { series: [], remove: () => {} };
+    case "Volume":                  return { series: [], remove: () => {} };
     default:
       console.warn(`Unknown indicator: ${name}`);
       return null;
@@ -836,5 +837,6 @@ export const INDICATOR_LIST = [
   { category: "Support/Resistance", name: "Ichimoku",         description: "Full Ichimoku cloud system" },
   { category: "Price Patterns", name: "Chart Patterns",       description: "Auto triangle/flag detection" },
   { category: "Price Patterns", name: "Candlestick Patterns", description: "Doji, Hammer, Engulfing, Shooting Star" },
-  { category: "Session & Time", name: "Session Range",        description: "Colored session boxes (NY/London/Tokyo/Sydney)" },
+  { category: "Session & Time", name: "Session Range",        description: "FXN Asian, London & NY ranges with PDH/PDL & ADR" },
+  { category: "Volume",         name: "Volume",               description: "Volume histogram at bottom of chart" },
 ];

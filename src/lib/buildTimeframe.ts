@@ -10,7 +10,7 @@ const TF_SECONDS: Record<string, number> = {
   D1:  86400,
 };
 
-export function buildTimeframe(m1Candles: Candle[], tf: string): Candle[] {
+export function buildTimeframe(m1Candles: Candle[], tf: string, utcOffset = 0): Candle[] {
   if (tf === 'M1') return m1Candles;
 
   const tfSec = TF_SECONDS[tf];
@@ -29,7 +29,8 @@ export function buildTimeframe(m1Candles: Candle[], tf: string): Candle[] {
     const ts = typeof candle.time === 'number'
       ? candle.time
       : Math.floor(new Date(candle.time).getTime() / 1000);
-    const bucket = Math.floor(ts / tfSec) * tfSec;
+    const offsetSeconds = Math.round(utcOffset * 3600);
+    const bucket = Math.floor((ts + offsetSeconds) / tfSec) * tfSec - offsetSeconds;
 
     if (bucket !== bucketTime) {
       if (bucketTime >= 0) {

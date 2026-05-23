@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { cn, formatCurrency } from '../../lib/utils';
 import { PositionToolState } from '../../types';
+import { getPositionBoxWidth } from '../../lib/positionSizing';
 
 interface PositionToolOverlayProps {
   tool: PositionToolState;
@@ -49,8 +50,8 @@ export default function PositionToolOverlay({
       entry: entryY,
       tp: tpY,
       sl: slY,
-      left: entryX,
-      width: 200
+      left: Math.max(8, entryX - getPositionBoxWidth(chart, container.clientWidth) / 2),
+      width: getPositionBoxWidth(chart, container.clientWidth),
     });
   }, [chart, series, container, tool]);
 

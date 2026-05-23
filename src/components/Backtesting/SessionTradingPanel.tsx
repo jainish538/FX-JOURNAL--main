@@ -18,6 +18,14 @@ interface SessionTradingPanelProps {
   riskPerTradePct?: number;
 }
 
+function contractSizeForSymbol(symbol: string): number {
+  const normalized = symbol.toUpperCase().replace(/[^A-Z]/g, '');
+  if (normalized.includes('XAU')) return 100;
+  if (normalized.includes('XAG')) return 5000;
+  if (normalized.includes('BTC') || normalized.includes('ETH')) return 1;
+  return 100000;
+}
+
 export default function SessionTradingPanel({ 
   balance, 
   currentPrice,
@@ -27,7 +35,7 @@ export default function SessionTradingPanel({
 }: SessionTradingPanelProps) {
   const [tradeType, setTradeType] = useState<'MARKET' | 'LIMIT' | 'STOP'>('MARKET');
   const [direction, setDirection] = useState<'BUY' | 'SELL'>('BUY');
-  const [lotSize, setLotSize] = useState(0.01);
+  const [lotSize, setLotSize] = useState(0.1);
   const [riskPercent, setRiskPercent] = useState(riskPerTradePct);
   const [entryPrice, setEntryPrice] = useState(currentPrice);
   const [sl, setSl] = useState<number | ''>('');
@@ -41,15 +49,9 @@ export default function SessionTradingPanel({
     }
   }, [currentPrice, tradeType]);
 
-  // Recalculate lot size when SL or risk % changes
   useEffect(() => {
-    if (typeof sl === 'number' && sl !== 0 && entryPrice !== sl) {
-      const riskAmount = (balance * riskPercent) / 100;
-      const slDistance = Math.abs(entryPrice - sl);
-      const calculatedLots = riskAmount / (slDistance * 100000);
-      setLotSize(Number(calculatedLots.toFixed(2)));
-    }
-  }, [sl, entryPrice, riskPercent, balance]);
+    setRiskPercent(riskPerTradePct);
+  }, [riskPerTradePct]);
 
   const isLong = direction === 'BUY';
   const stopLossValue = typeof sl === 'number' ? sl : null;
@@ -57,8 +59,17 @@ export default function SessionTradingPanel({
   const invalidStopLoss = stopLossValue !== null && ((isLong && stopLossValue >= entryPrice) || (!isLong && stopLossValue <= entryPrice));
   const invalidTakeProfit = takeProfitValue !== null && ((isLong && takeProfitValue <= entryPrice) || (!isLong && takeProfitValue >= entryPrice));
   const levelsMatch = stopLossValue !== null && takeProfitValue !== null && stopLossValue === takeProfitValue;
+  const invalidLimit = tradeType === 'LIMIT' && ((isLong && entryPrice >= currentPrice) || (!isLong && entryPrice <= currentPrice));
+  const invalidStop = tradeType === 'STOP' && ((isLong && entryPrice <= currentPrice) || (!isLong && entryPrice >= currentPrice));
   const rr = stopLossValue !== null && takeProfitValue !== null && !invalidStopLoss && !invalidTakeProfit
     ? Math.abs(takeProfitValue - entryPrice) / Math.abs(entryPrice - stopLossValue)
+    : 0;
+  const contractSize = contractSizeForSymbol(symbol);
+  const estimatedRiskAmount = stopLossValue !== null
+    ? Math.abs(entryPrice - stopLossValue) * Math.max(0, lotSize) * contractSize
+    : (balance * riskPercent) / 100;
+  const estimatedRewardAmount = takeProfitValue !== null
+    ? Math.abs(takeProfitValue - entryPrice) * Math.max(0, lotSize) * contractSize
     : 0;
 
   const handleExecute = () => {
@@ -86,6 +97,14 @@ export default function SessionTradingPanel({
       setValidationError('Stop loss and take profit cannot be the same price.');
       return;
     }
+    if (invalidLimit) {
+      setValidationError(isLong ? 'BUY LIMIT entry must be below current price.' : 'SELL LIMIT entry must be above current price.');
+      return;
+    }
+    if (invalidStop) {
+      setValidationError(isLong ? 'BUY STOP entry must be above current price.' : 'SELL STOP entry must be below current price.');
+      return;
+    }
 
     setValidationError(null);
     onExecute({
@@ -99,10 +118,8 @@ export default function SessionTradingPanel({
     });
   };
 
-  const riskAmount = (balance * riskPercent) / 100;
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-md bg-white text-black flex items-center justify-center">
@@ -223,7 +240,11 @@ export default function SessionTradingPanel({
       <div className="p-4 bg-white/[0.03] border border-white/10 rounded-md space-y-3">
         <div className="flex justify-between items-center">
           <span className="text-[8px] font-black text-white/20 uppercase tracking-widest">Risk Amount</span>
-          <span className="text-[10px] font-black text-red-500">{formatCurrency(riskAmount)}</span>
+          <span className="text-[10px] font-black text-red-500">{formatCurrency(estimatedRiskAmount)}</span>
+        </div>
+        <div className="flex justify-between items-center">
+          <span className="text-[8px] font-black text-white/20 uppercase tracking-widest">Reward</span>
+          <span className="text-[10px] font-black text-emerald-300">{formatCurrency(estimatedRewardAmount)}</span>
         </div>
         <div className="flex justify-between items-center">
           <span className="text-[8px] font-black text-white/20 uppercase tracking-widest">Risk/Reward</span>
