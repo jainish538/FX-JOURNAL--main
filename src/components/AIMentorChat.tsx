@@ -65,7 +65,7 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
       console.error("Chat Error:", error);
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: "Lost connection to the neural network. Check your API configuration.",
+        content: error instanceof Error ? `I could not respond because: ${error.message}` : "I could not respond right now. Check the AI key and try again.",
         timestamp: new Date()
       }]);
     } finally {
@@ -87,14 +87,15 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
             }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             className={cn(
-              "bg-black/90 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden mb-4 flex flex-col transition-all duration-300 ring-1 ring-white/5",
-              isMinimized ? "w-64" : "w-[400px] max-w-[calc(100vw-48px)]"
+              "bg-[#08090d]/70 backdrop-blur-3xl border border-white/15 rounded-[28px] shadow-[0_24px_90px_rgba(0,0,0,0.55)] overflow-hidden mb-4 flex flex-col transition-all duration-300 ring-1 ring-white/10",
+              isMinimized ? "w-72" : "w-[440px] max-w-[calc(100vw-48px)]"
             )}
           >
             {/* Header */}
-            <div className="p-4 bg-ai-accent/5 border-b border-white/5 flex items-center justify-between shrink-0">
+            <div className="p-4 bg-white/[0.06] border-b border-white/10 flex items-center justify-between shrink-0 relative overflow-hidden">
+              <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-ai-accent/60 to-transparent" />
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-ai-accent/20 flex items-center justify-center border border-ai-accent/20">
+                <div className="w-9 h-9 rounded-2xl bg-ai-accent/20 flex items-center justify-center border border-ai-accent/25 shadow-[0_0_24px_rgba(139,92,246,0.18)]">
                   <Bot className="w-4 h-4 text-ai-accent" />
                 </div>
                 <div>
@@ -126,7 +127,7 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
                 {/* Messages */}
                 <div 
                   ref={scrollRef}
-                  className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar"
+                  className="flex-1 overflow-y-auto p-5 space-y-6 custom-scrollbar bg-[radial-gradient(circle_at_top_right,rgba(139,92,246,0.10),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(34,197,94,0.08),transparent_32%)]"
                 >
                   {messages.map((msg, i) => (
                     <div 
@@ -137,10 +138,10 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
                       )}
                     >
                       <div className={cn(
-                        "p-4 rounded-2xl text-[12px] leading-relaxed",
+                        "p-4 rounded-2xl text-[12px] leading-relaxed shadow-xl backdrop-blur-xl",
                         msg.role === 'user' 
-                          ? "bg-ai-accent/10 border border-ai-accent/20 text-white rounded-tr-none" 
-                          : "bg-white/5 border border-white/10 text-text-muted rounded-tl-none"
+                          ? "bg-ai-accent/20 border border-ai-accent/25 text-white rounded-tr-none" 
+                          : "bg-white/[0.08] border border-white/12 text-zinc-200 rounded-tl-none"
                       )}>
                          <div className="markdown-body">
                             <Markdown>{msg.content}</Markdown>
@@ -161,15 +162,15 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
                 </div>
 
                 {/* Input */}
-                <div className="p-4 border-t border-white/5 bg-black/40">
+                <div className="p-4 border-t border-white/10 bg-white/[0.04] backdrop-blur-2xl">
                   <div className="relative group">
-                    <input 
+                    <input
                       type="text"
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleSend()}
                       placeholder="Ask about your trades, risk, or backtest..."
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 pr-12 text-[12px] font-bold text-white placeholder:text-text-muted/40 focus:outline-none focus:border-ai-accent/40 focus:ring-1 focus:ring-ai-accent/20 transition-all"
+                      className="w-full bg-black/30 border border-white/10 rounded-2xl px-4 py-3 pr-12 text-[12px] font-bold text-white placeholder:text-text-muted/40 focus:outline-none focus:border-ai-accent/50 focus:ring-2 focus:ring-ai-accent/15 transition-all shadow-inner"
                     />
                     <button 
                       onClick={handleSend}
@@ -193,10 +194,10 @@ export default function AIMentorChat({ trades }: AIMentorChatProps) {
       <button
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
-          "w-14 h-14 rounded-2xl flex items-center justify-center shadow-2xl transition-all duration-500 active:scale-95 group relative overflow-hidden",
+          "w-14 h-14 rounded-2xl flex items-center justify-center shadow-2xl transition-all duration-500 active:scale-95 group relative overflow-hidden border border-white/15 backdrop-blur-2xl",
           isOpen 
-            ? "bg-white text-black bg-white" 
-            : "bg-ai-accent text-black scale-100 hover:scale-110"
+            ? "bg-white text-black" 
+            : "bg-ai-accent/90 text-black scale-100 hover:scale-110 shadow-ai-accent/20"
         )}
       >
         <div className="absolute inset-0 bg-white/40 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />

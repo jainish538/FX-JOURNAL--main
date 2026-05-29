@@ -1,0 +1,14 @@
+*** Begin Patch
+*** Update File: src/components/Dashboard.tsx
+@@
+   const chartData = useMemo(() => {
+@@
+   }, [timeframeTrades, trades]);
++
++  // Derive single performance total from chart data (last equity - starting balance)
++  const performanceTotal = useMemo(() => {
++    if (!chartData || chartData.length === 0) return 0;
++    const lastVal = Number(chartData[chartData.length - 1].value || 0);
++    return Number((lastVal - baseAccount).toFixed(2));
++  }, [chartData, baseAccount]);
+*** End Patch

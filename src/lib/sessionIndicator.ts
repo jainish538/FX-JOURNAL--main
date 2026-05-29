@@ -275,8 +275,9 @@ function drawSessionRange(
 
   // Dotted extension lines after session ends
   const buildExtension = (value: number, style: number, title: string) => {
+    // Only extend AFTER the session's last candle, not including the session itself
     const extCandles = allCandles.filter(
-      (c) => c.time >= sessionEnd && c.time <= extendUntil
+      (c) => c.time > sessionEnd && c.time <= extendUntil
     );
     if (extCandles.length === 0) return;
     const data = extCandles.map((c) => ({ time: c.time, value }));

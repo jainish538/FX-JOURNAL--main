@@ -123,13 +123,18 @@ export default function NewSessionModal({ isOpen, onClose, onCreate, userId }: N
     start_date: '2016-01-01T09:00',
     end_date: '2024-07-01T17:00',
     starting_balance: 10000,
-    lookback: 500,
+    lookback: 5000,
     currency: 'USD',
     risk_per_trade_pct: 1,
     commission: 0,
     spread: 0.1,
     slippage: 0,
     mode: 'manual' as 'manual' | 'strategy',
+    sessionType: 'standard' as 'standard' | 'propFirm',
+    propFirmMaxDrawdownPct: 10,
+    propFirmMaxDailyLossPct: 5,
+    propFirmMinTradingDays: 3,
+    propFirmMaxTradesPerDay: 4,
   });
 
   const [availability, setAvailability] = useState<{ from: string; to: string } | null>(null);
@@ -295,7 +300,16 @@ export default function NewSessionModal({ isOpen, onClose, onCreate, userId }: N
         current_balance: formData.starting_balance,
         status: 'active',
         current_candle_index: 0,
-        settings: { lookback: formData.lookback },
+        settings: {
+          lookback: formData.lookback,
+          propFirm: {
+            enabled: formData.sessionType === 'propFirm',
+            maxDrawdownPct: formData.propFirmMaxDrawdownPct,
+            maxDailyLossPct: formData.propFirmMaxDailyLossPct,
+            minTradingDays: formData.propFirmMinTradingDays,
+            maxTradesPerDay: formData.propFirmMaxTradesPerDay,
+          },
+        },
         mode: formData.mode,
         currency: formData.currency,
         risk_per_trade_pct: formData.risk_per_trade_pct,
@@ -399,8 +413,24 @@ export default function NewSessionModal({ isOpen, onClose, onCreate, userId }: N
                     <span className="text-sm font-black text-red-400/90">
                       {formatCurrency((formData.starting_balance * formData.risk_per_trade_pct) / 100)}
                     </span>
-                  </div>
-                </motion.div>
+                  </div>                  {formData.sessionType === 'propFirm' && (
+                    <div className="space-y-2 pt-3 border-t border-white/5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black text-white/40 uppercase">Prop Firm Mode</span>
+                        <span className="text-sm font-black text-accent">Enabled</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 text-[9px] text-zinc-400">
+                        <div className="rounded-2xl bg-white/[0.03] p-3">
+                          <div className="font-black text-white uppercase tracking-[0.23em]">Max DD</div>
+                          <div className="mt-2 text-sm font-black text-red-400">{formData.propFirmMaxDrawdownPct}%</div>
+                        </div>
+                        <div className="rounded-2xl bg-white/[0.03] p-3">
+                          <div className="font-black text-white uppercase tracking-[0.23em]">Daily Loss</div>
+                          <div className="mt-2 text-sm font-black text-amber-400">{formData.propFirmMaxDailyLossPct}%</div>
+                        </div>
+                      </div>
+                    </div>
+                  )}                </motion.div>
 
                 <motion.div variants={item} className="space-y-2">
                   <label className="text-[9px] font-black text-white/40 uppercase tracking-[0.3em]">Available Data</label>
@@ -463,7 +493,7 @@ export default function NewSessionModal({ isOpen, onClose, onCreate, userId }: N
               </motion.div>
 
               <p className="pt-6 mt-6 border-t border-white/5 text-[9px] font-black text-white/15 uppercase tracking-[0.25em] text-center">
-                FX Journal Replay Engine
+                FX Replay Engine
               </p>
             </div>
 
@@ -753,6 +783,29 @@ export default function NewSessionModal({ isOpen, onClose, onCreate, userId }: N
                       ))}
                     </div>
                   </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.3em] ml-1">Session Type</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { id: 'standard' as const, label: 'Standard' },
+                        { id: 'propFirm' as const, label: 'Prop Firm' },
+                      ].map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, sessionType: item.id })}
+                          className={cn(
+                            'h-11 rounded-xl text-[10px] font-black border transition-all',
+                            formData.sessionType === item.id
+                              ? 'bg-accent/10 border-accent/40 text-accent'
+                              : 'bg-white/[0.03] border-white/5 text-zinc-500 hover:text-white'
+                          )}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Risk & costs */}
@@ -778,6 +831,55 @@ export default function NewSessionModal({ isOpen, onClose, onCreate, userId }: N
                       </div>
                     ))}
                   </div>
+
+                  {formData.sessionType === 'propFirm' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-white/5">
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black text-white/30 uppercase tracking-widest">Max Drawdown %</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.1}
+                          value={formData.propFirmMaxDrawdownPct}
+                          onChange={(e) => setFormData({ ...formData, propFirmMaxDrawdownPct: Number(e.target.value) })}
+                          className="w-full bg-white/[0.03] border border-white/10 rounded-xl p-3 text-sm font-black outline-none focus:border-accent/40 tabular-nums"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black text-white/30 uppercase tracking-widest">Max Daily Loss %</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.1}
+                          value={formData.propFirmMaxDailyLossPct}
+                          onChange={(e) => setFormData({ ...formData, propFirmMaxDailyLossPct: Number(e.target.value) })}
+                          className="w-full bg-white/[0.03] border border-white/10 rounded-xl p-3 text-sm font-black outline-none focus:border-accent/40 tabular-nums"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black text-white/30 uppercase tracking-widest">Min Trading Days</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={formData.propFirmMinTradingDays}
+                          onChange={(e) => setFormData({ ...formData, propFirmMinTradingDays: Number(e.target.value) })}
+                          className="w-full bg-white/[0.03] border border-white/10 rounded-xl p-3 text-sm font-black outline-none focus:border-accent/40 tabular-nums"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black text-white/30 uppercase tracking-widest">Max Trades / Day</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={formData.propFirmMaxTradesPerDay}
+                          onChange={(e) => setFormData({ ...formData, propFirmMaxTradesPerDay: Number(e.target.value) })}
+                          className="w-full bg-white/[0.03] border border-white/10 rounded-xl p-3 text-sm font-black outline-none focus:border-accent/40 tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Lookback */}

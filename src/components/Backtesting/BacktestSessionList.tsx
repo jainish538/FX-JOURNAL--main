@@ -161,9 +161,12 @@ export default function BacktestSessionList({ user, onSelectSession }: BacktestS
                       </div>
                       <div className="space-y-1">
                         <h4 className="text-sm font-black uppercase tracking-wider">{s.name}</h4>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[10px] font-black text-accent uppercase tracking-widest">{s.symbol}</span>
                           <span className="text-[9px] font-black text-white/25 uppercase">{s.timeframe}</span>
+                          {s.settings?.propFirm?.enabled && (
+                            <span className="text-[8px] font-black uppercase tracking-[0.35em] bg-accent/10 text-accent px-2 py-1 rounded-full">Prop Firm</span>
+                          )}
                         </div>
                       </div>
                     </div>

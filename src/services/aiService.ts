@@ -33,9 +33,13 @@ export interface MarketRadarData {
 let aiInstance: GoogleGenAI | null = null;
 function getAI() {
   if (!aiInstance) {
-    const key = process.env.GEMINI_API_KEY;
+    const key =
+      (typeof import.meta !== 'undefined' ? (import.meta as any).env?.VITE_GEMINI_API_KEY : undefined) ||
+      (typeof import.meta !== 'undefined' ? (import.meta as any).env?.GEMINI_API_KEY : undefined) ||
+      (typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : undefined) ||
+      (typeof window !== 'undefined' ? window.localStorage.getItem('GEMINI_API_KEY') : undefined);
     if (!key) {
-      throw new Error('GEMINI_API_KEY is not configured. Please add it to your App Secrets in the Settings menu.');
+      throw new Error('Gemini API key is not configured. Add VITE_GEMINI_API_KEY to your environment or save GEMINI_API_KEY in local storage.');
     }
     aiInstance = new GoogleGenAI({ apiKey: key });
   }
@@ -91,8 +95,8 @@ export const aiService = {
         }
 
         // Handle NOT_FOUND 404 for specific models
-        if (errorMsg.includes('404') && modelName !== 'gemini-flash-latest') {
-          return this.generateContent(prompt, { ...options, model: 'gemini-flash-latest' }, 0);
+        if (errorMsg.includes('404') && modelName !== 'gemini-2.5-flash') {
+          return this.generateContent(prompt, { ...options, model: 'gemini-2.5-flash' }, 0);
         }
 
         if (errorMsg.includes('429') || errorMsg.includes('RESOURCE_EXHAUSTED')) {
@@ -190,7 +194,11 @@ export const aiService = {
     } catch (error: any) {
       console.error("AI Chat Error:", error);
       if (error.message?.includes('grounding') || error.message?.includes('search')) {
-        const result = await this.generateContent(message, { model: 'gemini-3-flash-preview' });
+        const result = await this.generateContent(`${systemInstruction}\n\nUser message: ${message}`, { model: 'gemini-3-flash-preview' });
+        return result;
+      }
+      if (error.message?.includes('404')) {
+        const result = await this.generateContent(`${systemInstruction}\n\nUser message: ${message}`, { model: 'gemini-2.5-flash' });
         return result;
       }
       throw error;

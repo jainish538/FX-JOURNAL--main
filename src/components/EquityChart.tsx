@@ -22,35 +22,14 @@ interface EquityChartProps {
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     const value = payload[0].value;
-    const isPositive = value >= 0;
-    
+
     return (
       <div className="bg-[#0a0a0a]/90 backdrop-blur-xl border border-white/10 p-4 rounded-xl shadow-2xl ring-1 ring-white/5">
-        <div className="flex items-center justify-between gap-8 mb-3">
-          <span className="text-[10px] font-black uppercase tracking-[2px] text-text-muted">Sequence Node</span>
-          <span className="text-[9px] font-bold text-white/40 uppercase tracking-widest">{label}</span>
-        </div>
-        
-        <div className="space-y-4">
-          <div>
-            <p className="text-[9px] font-black uppercase tracking-[2px] text-text-muted opacity-50 mb-1">Cumulative Delta</p>
-            <p className={cn(
-              "text-2xl font-black tracking-tighter",
-              isPositive ? "text-accent" : "text-accent-alt"
-            )}>
-              {formatCurrency(value)}
-            </p>
-          </div>
+        <p className="text-[9px] font-black uppercase tracking-[2px] text-text-muted mb-1">Date</p>
+        <p className="text-sm font-semibold text-white">{label}</p>
 
-          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-white/5">
-            <div>
-              <p className="text-[8px] font-black uppercase tracking-widest text-text-muted/40">Status</p>
-              <p className={cn("text-[10px] font-black uppercase tracking-tight", isPositive ? "text-accent" : "text-accent-alt")}>
-                {isPositive ? 'PRECISION GAIN' : 'DRAWDOWN DEPTH'}
-              </p>
-            </div>
-          </div>
-        </div>
+        <p className="text-[9px] font-black uppercase tracking-[2px] text-text-muted mt-4 mb-1">Value</p>
+        <p className="text-2xl font-black text-white">{formatCurrency(value)}</p>
       </div>
     );
   }
@@ -68,9 +47,23 @@ export default function EquityChart({ data }: EquityChartProps) {
   // Multi-color support for positive/negative areas
   const chartData = useMemo(() => {
     if (!data || data.length === 0) return [{ date: 'Start', value: 0 }];
-    const startPoint = { date: 'Origin', value: 0 };
-    return [startPoint, ...data];
+    return data;
   }, [data]);
+
+  // Compute Y domain with padding so the curve is visible (helps 1M timeframe)
+  const yDomain = useMemo(() => {
+    if (!chartData || chartData.length === 0) return ['auto', 'auto'];
+    const vals = chartData.map(d => Number(d.value) || 0);
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    if (min === max) {
+      // small padding around single value
+      const pad = Math.max(Math.abs(min) * 0.02, 1);
+      return [Math.floor(min - pad), Math.ceil(max + pad)];
+    }
+    const pad = Math.max((max - min) * 0.08, Math.max(Math.abs(min) * 0.02, 1));
+    return [Math.floor(min - pad), Math.ceil(max + pad)];
+  }, [chartData]);
 
   useEffect(() => {
     const handleReset = () => zoomOut();
@@ -160,7 +153,7 @@ export default function EquityChart({ data }: EquityChartProps) {
 
       <div className="flex-1 w-full relative">
         {dimensions.width > 0 && dimensions.height > 0 && (
-          <ResponsiveContainer width={dimensions.width} height={dimensions.height}>
+          <ResponsiveContainer width="100%" height="100%">
             <AreaChart 
               data={chartData} 
               margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
@@ -187,8 +180,7 @@ export default function EquityChart({ data }: EquityChartProps) {
             />
             <XAxis 
               allowDataOverflow
-              dataKey="date" 
-              domain={[left, right]}
+              dataKey="date"
               axisLine={false} 
               tickLine={false} 
               tick={{ fill: 'rgba(255,255,255,0.2)', fontSize: 9, fontWeight: '800', letterSpacing: '1px' }}
@@ -197,11 +189,11 @@ export default function EquityChart({ data }: EquityChartProps) {
             />
             <YAxis 
               allowDataOverflow
-              domain={[bottom, top]}
+              domain={yDomain}
               axisLine={false} 
               tickLine={false} 
               tick={{ fill: 'rgba(255,255,255,0.2)', fontSize: 9, fontWeight: '800' }}
-              tickFormatter={(val) => `$${val}`}
+              tickFormatter={(val) => formatCurrency(Number(val))}
               orientation="left"
               width={80}
             />

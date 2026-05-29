@@ -16,13 +16,13 @@ import {
 import { supabase } from '../../lib/supabase';
 import { cn, formatCurrency } from '../../lib/utils';
 import { runBacktest, BacktestResult, Candle } from '../../lib/backtestEngine';
-import { calcProfit } from '../../lib/tradeUtils';
 import ChartView from './ChartView';
 
 export default function BacktestRunner({ user }: { user: any }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [symbols, setSymbols] = useState<string[]>([]);
+  const [historicalCandles, setHistoricalCandles] = useState<Candle[]>([]);
   
   const [params, setParams] = useState({
     symbol: '',
@@ -74,10 +74,12 @@ export default function BacktestRunner({ user }: { user: any }) {
         volume: Number(c.volume)
       }));
 
+      setHistoricalCandles(candles);
+
       const simulationResult = runBacktest(candles, params);
       setResult(simulationResult);
 
-      // Save to Supabase
+      // Save backtest record to Supabase
       const { data: backtestData, error: backtestError } = await supabase
         .from('backtests')
         .insert({
@@ -131,7 +133,7 @@ export default function BacktestRunner({ user }: { user: any }) {
 
       if (sessionError) throw sessionError;
 
-      // Save trades
+      // Save trades if existing
       if (simulationResult.trades.length > 0 && sessionData?.id) {
         await supabase.from('session_trades').insert(
           simulationResult.trades.map(t => ({
@@ -145,7 +147,7 @@ export default function BacktestRunner({ user }: { user: any }) {
             entry_price: t.entryPrice,
             exit_price: t.exitPrice,
             quantity: t.quantity,
-            profit: calcProfit(t.side, t.entryPrice, t.exitPrice, t.quantity, t.symbol),
+            profit: t.profit,
             return_pct: t.returnPct
           }))
         );
@@ -162,7 +164,7 @@ export default function BacktestRunner({ user }: { user: any }) {
     {
       time: t.entryTime,
       position: t.side === 'buy' ? 'belowBar' : 'aboveBar',
-      color: t.side === 'buy' ? '#10b981' : '#ef4444',
+      color: t.side === 'buy' ? '#00b3a4' : '#ff4d4d',
       shape: t.side === 'buy' ? 'arrowUp' : 'arrowDown',
       text: t.side === 'buy' ? 'BUY' : 'SELL'
     },
@@ -178,64 +180,64 @@ export default function BacktestRunner({ user }: { user: any }) {
   return (
     <div className="flex flex-col h-full bg-[#030303] relative overflow-hidden">
       {/* Configuration Panel */}
-      <div className="p-8 border-b border-white/5 bg-white/[0.01] grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-6 relative z-10">
-         <div className="space-y-2">
-            <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Asset Node</label>
+      <div className="p-6 border-b border-white/5 bg-white/[0.01] grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 relative z-10">
+         <div className="space-y-1">
+            <label className="text-[10px] font-black text-white/50 uppercase tracking-[2px] ml-1">Asset Node</label>
             <select 
               value={params.symbol}
               onChange={e => setParams({...params, symbol: e.target.value})}
-              className="w-full bg-black/40 border border-white/10 rounded-xl p-3.5 text-xs font-black text-white outline-none focus:border-accent/40"
+              className="w-full bg-black/60 border border-white/10 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-accent/50 transition-all"
             >
                {symbols.length === 0 && <option value="">NO DATA NODES</option>}
                {symbols.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
          </div>
 
-         <div className="space-y-2">
-            <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Interval</label>
+         <div className="space-y-1">
+            <label className="text-[10px] font-black text-white/50 uppercase tracking-[2px] ml-1">Interval</label>
             <select 
               value={params.timeframe}
               onChange={e => setParams({...params, timeframe: e.target.value})}
-              className="w-full bg-black/40 border border-white/10 rounded-xl p-3.5 text-xs font-black text-white outline-none focus:border-accent/40"
+              className="w-full bg-black/60 border border-white/10 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-accent/50 transition-all"
             >
                {['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(tf => <option key={tf} value={tf}>{tf}</option>)}
             </select>
          </div>
 
-         <div className="space-y-2">
-            <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Capital Unit</label>
+         <div className="space-y-1">
+            <label className="text-[10px] font-black text-white/50 uppercase tracking-[2px] ml-1">Capital Unit</label>
             <input 
               type="number" 
               value={params.startingBalance}
               onChange={e => setParams({...params, startingBalance: Number(e.target.value)})}
-              className="w-full bg-black/40 border border-white/10 rounded-xl p-3.5 text-xs font-black text-white outline-none focus:border-accent/40"
+              className="w-full bg-black/60 border border-white/10 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-accent/50 transition-all"
             />
          </div>
 
-         <div className="space-y-2">
-            <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Risk Exposure %</label>
+         <div className="space-y-1">
+            <label className="text-[10px] font-black text-white/50 uppercase tracking-[2px] ml-1">Risk Exposure %</label>
             <input 
               type="number" 
               value={params.riskPerTradePct}
               onChange={e => setParams({...params, riskPerTradePct: Number(e.target.value)})}
-              className="w-full bg-black/40 border border-white/10 rounded-xl p-3.5 text-xs font-black text-white outline-none focus:border-accent/40"
+              className="w-full bg-black/60 border border-white/10 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-accent/50 transition-all"
             />
          </div>
 
-         <div className="space-y-2">
-            <label className="text-[10px] font-black text-text-muted uppercase tracking-[3px] ml-1">Fast / Slow MA</label>
+         <div className="space-y-1">
+            <label className="text-[10px] font-black text-white/50 uppercase tracking-[2px] ml-1">Fast / Slow MA</label>
             <div className="flex gap-2">
                <input 
                  type="number" 
                  value={params.fastPeriod} 
                  onChange={e => setParams({...params, fastPeriod: Number(e.target.value)})}
-                 className="w-1/2 bg-black/40 border border-white/10 rounded-xl p-3.5 text-xs font-black text-white outline-none focus:border-accent/40 text-center"
+                 className="w-1/2 bg-black/60 border border-white/10 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-accent/50 text-center"
                />
                <input 
                  type="number" 
                  value={params.slowPeriod}
                  onChange={e => setParams({...params, slowPeriod: Number(e.target.value)})}
-                 className="w-1/2 bg-black/40 border border-white/10 rounded-xl p-3.5 text-xs font-black text-white outline-none focus:border-accent/40 text-center"
+                 className="w-1/2 bg-black/60 border border-white/10 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-accent/50 text-center"
                />
             </div>
          </div>
@@ -244,155 +246,140 @@ export default function BacktestRunner({ user }: { user: any }) {
             <button 
               onClick={handleRun}
               disabled={loading || !params.symbol}
-              className="w-full py-4 bg-accent text-black rounded-xl text-[11px] font-black uppercase tracking-[4px] shadow-2xl shadow-accent/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
+              className="w-full py-3 bg-[#00b3a4] text-black rounded-xl text-xs font-black uppercase tracking-[2px] shadow-lg shadow-[#00b3a4]/10 hover:bg-[#00e5cf] hover:scale-[1.01] active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-40"
             >
-               {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5 fill-current" />}
+               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 fill-current" />}
                INITIATE SEQUENCE
             </button>
          </div>
       </div>
 
       {/* Main Simulation Stage */}
-      <div className="flex-1 min-h-0 p-8 flex flex-col gap-8 custom-scrollbar overflow-y-auto">
+      <div className="flex-1 min-h-0 p-6 flex flex-col gap-6 overflow-y-auto">
          {result ? (
-           <div className="space-y-8 animate-in fade-in slide-in-from-bottom-6 duration-700">
-              {/* Stats Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                 <div className="bg-white/5 border border-white/10 rounded-[2rem] p-8 space-y-4">
-                    <div className="flex items-center justify-between text-text-muted">
-                        <span className="text-[11px] font-black uppercase tracking-widest">NET PERFORMANCE</span>
+           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+              {/* Performance Metrics Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                 <div className="bg-white/[0.02] border border-white/5 rounded-2xl p-6 space-y-2 backdrop-blur-sm">
+                    <div className="flex items-center justify-between text-white/40">
+                        <span className="text-[10px] font-bold uppercase tracking-wider">NET PERFORMANCE</span>
                         <TrendingUp className="w-4 h-4" />
                     </div>
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                         <span className={cn(
-                          "text-3xl font-black tabular-nums",
-                          result.stats.totalNetProfit >= 0 ? "text-accent" : "text-red-500"
+                          "text-2xl font-black tabular-nums tracking-tight",
+                          result.stats.totalNetProfit >= 0 ? "text-[#00b3a4]" : "text-[#ff4d4d]"
                         )}>
                            {result.stats.totalNetProfit >= 0 ? '+' : ''}{formatCurrency(result.stats.totalNetProfit)}
                         </span>
                         <p className={cn(
-                          "text-[10px] font-bold uppercase tracking-widest",
-                          result.stats.returnPct >= 0 ? "text-accent/60" : "text-red-500/60"
+                          "text-[10px] font-bold tracking-wide",
+                          result.stats.returnPct >= 0 ? "text-[#00b3a4]/70" : "text-[#ff4d4d]/70"
                         )}>
                            {result.stats.returnPct >= 0 ? '+' : ''}{result.stats.returnPct.toFixed(2)}% ROI
                         </p>
                     </div>
                  </div>
 
-                 <div className="bg-white/5 border border-white/10 rounded-[2rem] p-8 space-y-4">
-                    <div className="flex items-center justify-between text-text-muted">
-                        <span className="text-[11px] font-black uppercase tracking-widest">PROBABILITY SYNC</span>
+                 <div className="bg-white/[0.02] border border-white/5 rounded-2xl p-6 space-y-2 backdrop-blur-sm">
+                    <div className="flex items-center justify-between text-white/40">
+                        <span className="text-[10px] font-bold uppercase tracking-wider">PROBABILITY SYNC</span>
                         <Target className="w-4 h-4" />
                     </div>
-                    <div className="space-y-1">
-                        <span className="text-3xl font-black text-white tabular-nums">{result.stats.winRate.toFixed(1)}%</span>
-                        <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest uppercase tracking-widest">
-                           WIN RATE ON {result.stats.tradeCount} SAMPLES
+                    <div className="space-y-0.5">
+                        <span className="text-2xl font-black text-white tabular-nums tracking-tight">{result.stats.winRate.toFixed(1)}%</span>
+                        <p className="text-[10px] font-bold text-white/40 uppercase tracking-wider">
+                           WIN RATE ON {result.stats.tradeCount} TRADES
                         </p>
                     </div>
                  </div>
 
-                 <div className="bg-white/5 border border-white/10 rounded-[2rem] p-8 space-y-4">
-                    <div className="flex items-center justify-between text-text-muted">
-                        <span className="text-[11px] font-black uppercase tracking-widest">EDGE MEASUREMENT</span>
+                 <div className="bg-white/[0.02] border border-white/5 rounded-2xl p-6 space-y-2 backdrop-blur-sm">
+                    <div className="flex items-center justify-between text-white/40">
+                        <span className="text-[10px] font-bold uppercase tracking-wider">PROFIT FACTOR</span>
                         <Zap className="w-4 h-4 text-purple-400" />
                     </div>
-                    <div className="space-y-1">
-                        <span className="text-3xl font-black text-white tabular-nums">{result.stats.profitFactor.toFixed(2)}</span>
-                        <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest">PROFIT FACTOR RATIO</p>
+                    <div className="space-y-0.5">
+                        <span className="text-2xl font-black text-white tabular-nums tracking-tight">{result.stats.profitFactor.toFixed(2)}</span>
+                        <p className="text-[10px] font-bold text-white/40 uppercase tracking-wider">GROSS GAIN/LOSS RATIO</p>
                     </div>
                  </div>
 
-                 <div className="bg-white/5 border border-white/10 rounded-[2rem] p-8 space-y-4">
-                    <div className="flex items-center justify-between text-text-muted">
-                        <span className="text-[11px] font-black uppercase tracking-widest">MAX EXPOSURE DROPOUT</span>
-                        <TrendingDown className="w-4 h-4 text-red-400" />
+                 <div className="bg-white/[0.02] border border-white/5 rounded-2xl p-6 space-y-2 backdrop-blur-sm">
+                    <div className="flex items-center justify-between text-white/40">
+                        <span className="text-[10px] font-bold uppercase tracking-wider">MAX DRAWDOWN</span>
+                        <TrendingDown className="w-4 h-4 text-[#ff4d4d]" />
                     </div>
-                    <div className="space-y-1">
-                        <span className="text-3xl font-black text-red-500 tabular-nums">-{result.stats.maxDrawdown.toFixed(2)}%</span>
-                        <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest">MAX DRAWDOWN RECORDED</p>
+                    <div className="space-y-0.5">
+                        <span className="text-2xl font-black text-[#ff4d4d] tabular-nums tracking-tight">-{result.stats.maxDrawdown.toFixed(2)}%</span>
+                        <p className="text-[10px] font-bold text-white/40 uppercase tracking-wider">PEAK-TO-TROUGH RISK</p>
                     </div>
                  </div>
               </div>
 
               {/* Visualization Node */}
-              <div className="space-y-4">
-                 <div className="flex items-center justify-between">
-                    <h4 className="text-[11px] font-black text-white uppercase tracking-[4px] ml-2">SIMULATED EXECUTION STREAM</h4>
-                    <div className="flex items-center gap-4 text-[9px] font-black uppercase tracking-widest">
-                       <div className="flex items-center gap-2">
-                          <div className="w-2 h-2 rounded-full bg-[#10b981]" />
-                          <span className="text-[#10b981]/60">BUY SIGNAL</span>
+              <div className="space-y-3">
+                 <div className="flex items-center justify-between px-1">
+                    <h4 className="text-[11px] font-black text-white uppercase tracking-[3px]">SIMULATED CANDLESTICK TIMELINE</h4>
+                    <div className="flex items-center gap-4 text-[9px] font-black uppercase tracking-wider">
+                       <div className="flex items-center gap-1.5">
+                          <div className="w-1.5 h-1.5 rounded-full bg-[#00b3a4]" />
+                          <span className="text-white/50">LONG SIGNAL</span>
                        </div>
-                       <div className="flex items-center gap-2">
-                          <div className="w-2 h-2 rounded-full bg-[#ef4444]" />
-                          <span className="text-[#ef4444]/60">SELL SIGNAL</span>
+                       <div className="flex items-center gap-1.5">
+                          <div className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
+                          <span className="text-white/50">SHORT SIGNAL</span>
                        </div>
                     </div>
                  </div>
-                 <ChartView data={result.equityCurve as any} markers={chartMarkers} height={500} />
+                 {/* FIX applied here: data is now historicalCandles instead of equityCurve */}
+                 <div className="border border-white/5 rounded-2xl overflow-hidden bg-[#050505]">
+                    <ChartView data={historicalCandles} markers={chartMarkers} height={480} />
+                 </div>
               </div>
 
-              {/* Trade Log */}
-              <div className="bg-white/5 border border-white/10 rounded-[2rem] overflow-hidden">
-                 <div className="p-6 border-b border-white/5 flex items-center justify-between">
-                    <h4 className="text-[11px] font-black text-white uppercase tracking-[4px]">EXECUTION HISTORY</h4>
-                    <span className="text-[9px] font-black text-text-muted uppercase tracking-widest">{result.trades.length} SAMPLES CAPTURED</span>
+              {/* Execution Trade History Log */}
+              <div className="bg-white/[0.01] border border-white/5 rounded-2xl overflow-hidden">
+                 <div className="p-5 border-b border-white/5 flex items-center justify-between bg-white/[0.01]">
+                    <h4 className="text-[10px] font-black text-white uppercase tracking-[2px]">EXECUTION HISTORY</h4>
+                    <span className="text-[9px] font-bold text-white/40 uppercase tracking-wider">{result.trades.length} SAMPLES CAPTURED</span>
                  </div>
                  <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                        <thead>
-                          <tr className="bg-black/40">
-                             <th className="p-6 text-[10px] font-black text-text-muted uppercase tracking-widest">NODE / SIDE</th>
-                             <th className="p-6 text-[10px] font-black text-text-muted uppercase tracking-widest">ENTRY / EXIT</th>
-                             <th className="p-6 text-[10px] font-black text-text-muted uppercase tracking-widest">PRICING</th>
-                             <th className="p-6 text-[10px] font-black text-text-muted uppercase tracking-widest">PROTOCOL GAIN</th>
+                          <tr className="bg-black/30 border-b border-white/5">
+                             <th className="p-4 text-[10px] font-bold text-white/40 uppercase tracking-wider">SIDE</th>
+                             <th className="p-4 text-[10px] font-bold text-white/40 uppercase tracking-wider">TIMESTAMP TIMELINE</th>
+                             <th className="p-4 text-[10px] font-bold text-white/40 uppercase tracking-wider">PRICING ENTRY / EXIT</th>
+                             <th className="p-4 text-[10px] font-bold text-white/40 uppercase tracking-wider text-right">RETURN GROSS GAIN</th>
                           </tr>
                        </thead>
-                       <tbody className="divide-y divide-white/5">
+                       <tbody className="divide-y divide-white/5 font-mono text-xs">
                           {result.trades.slice().reverse().map((t, i) => (
-                             <tr key={i} className="hover:bg-white/[0.02] transition-colors group">
-                                <td className="p-6">
-                                   <div className="flex items-center gap-4">
-                                      <div className={cn(
-                                        "w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black pnl-shadow",
-                                        t.side === 'buy' ? "bg-accent/10 text-accent border border-accent/20" : "bg-red-500/10 text-red-500 border border-red-500/20"
-                                      )}>
-                                         {t.side.substring(0, 1).toUpperCase()}
-                                      </div>
-                                      <div className="flex flex-col">
-                                         <span className="text-xs font-black text-white uppercase tracking-tighter">BACKTEST_NODE</span>
-                                         <span className="text-[9px] font-bold text-text-muted uppercase tracking-widest">{t.side === 'buy' ? 'LONG' : 'SHORT'}</span>
-                                      </div>
-                                   </div>
+                             <tr key={i} className="hover:bg-white/[0.01] transition-colors">
+                                <td className="p-4">
+                                   <span className={cn(
+                                     "px-2 py-0.5 rounded text-[10px] font-bold tracking-wider",
+                                     t.side === 'buy' ? "bg-[#00b3a4]/10 text-[#00b3a4]" : "bg-[#ff4d4d]/10 text-[#ff4d4d]"
+                                   )}>
+                                      {t.side.toUpperCase()}
+                                   </span>
                                 </td>
-                                <td className="p-6">
-                                   <div className="space-y-1 font-mono">
-                                      <p className="text-[10px] font-bold text-white">{new Date(t.entryTime).toLocaleString()}</p>
-                                      <p className="text-[10px] font-bold text-text-muted opacity-40">{new Date(t.exitTime).toLocaleString()}</p>
-                                   </div>
+                                <td className="p-4 space-y-0.5">
+                                   <p className="text-white/80">{new Date(t.entryTime).toLocaleString()}</p>
+                                   <p className="text-white/30 text-[10px]">{new Date(t.exitTime).toLocaleString()}</p>
                                 </td>
-                                <td className="p-6">
-                                   <div className="space-y-1 font-mono">
-                                      <p className="text-[11px] font-black text-white">{t.entryPrice.toFixed(5)}</p>
-                                      <p className="text-[11px] font-black text-text-muted">{t.exitPrice.toFixed(5)}</p>
-                                   </div>
+                                <td className="p-4 space-y-0.5">
+                                   <p className="text-white font-bold">{t.entryPrice.toFixed(5)}</p>
+                                   <p className="text-white/40">{t.exitPrice.toFixed(5)}</p>
                                 </td>
-                                <td className="p-6">
-                                   <div className="flex flex-col">
-                                      <span className={cn(
-                                        "text-sm font-black tabular-nums",
-                                        t.profit >= 0 ? "text-accent" : "text-red-500"
-                                      )}>
-                                         {t.profit >= 0 ? '+' : ''}{formatCurrency(t.profit)}
-                                      </span>
-                                      <span className={cn(
-                                        "text-[9px] font-bold uppercase tracking-widest",
-                                        t.returnPct >= 0 ? "text-accent/60" : "text-red-500/60"
-                                      )}>
-                                         {t.returnPct >= 0 ? '+' : ''}{t.returnPct.toFixed(2)}%
-                                      </span>
-                                   </div>
+                                <td className="p-4 text-right space-y-0.5">
+                                   <p className={cn("font-bold", t.profit >= 0 ? "text-[#00b3a4]" : "text-[#ff4d4d]")}>
+                                      {t.profit >= 0 ? '+' : ''}{formatCurrency(t.profit)}
+                                   </p>
+                                   <p className={cn("text-[10px]", t.returnPct >= 0 ? "text-[#00b3a4]/60" : "text-[#ff4d4d]/60")}>
+                                      {t.returnPct >= 0 ? '+' : ''}{t.returnPct.toFixed(2)}%
+                                   </p>
                                 </td>
                              </tr>
                           ))}
@@ -402,23 +389,16 @@ export default function BacktestRunner({ user }: { user: any }) {
               </div>
            </div>
          ) : (
-           <div className="flex-1 flex flex-col items-center justify-center p-20 gap-8">
-              <div className="w-32 h-32 rounded-[3rem] bg-white/[0.02] border border-white/5 flex items-center justify-center relative group">
-                 <Zap className="w-14 h-14 text-white/5 group-hover:text-accent group-hover:scale-110 transition-all duration-700" />
-                 <div className="absolute inset-0 bg-accent/5 blur-3xl opacity-0 group-hover:opacity-100 transition-opacity" />
+           <div className="flex-1 flex flex-col items-center justify-center p-16 gap-4">
+              <div className="w-20 h-20 rounded-2xl bg-white/[0.01] border border-white/5 flex items-center justify-center relative group">
+                 <Zap className="w-8 h-8 text-white/20 group-hover:text-[#00b3a4] transition-all duration-500" />
               </div>
-              <div className="text-center space-y-3 max-w-md">
-                 <h4 className="text-xl font-black text-white uppercase tracking-tight">Strategy Engine Standby</h4>
-                 <p className="text-xs font-bold text-text-muted uppercase tracking-[3px] leading-relaxed opacity-60">
-                    Configure your execution parameters and historical node above to initiate deep simulation.
+              <div className="text-center space-y-1 max-w-sm">
+                 <h4 className="text-sm font-bold text-white uppercase tracking-wider">Strategy Engine Standby</h4>
+                 <p className="text-xs text-white/40 leading-relaxed uppercase tracking-wide">
+                    Configure your execution parameters and historical node parameters above to launch operations.
                  </p>
               </div>
-              {symbols.length === 0 && (
-                <div className="p-4 bg-accent/5 border border-accent/20 rounded-2xl flex items-center gap-4">
-                   <Settings2 className="w-5 h-5 text-accent" />
-                   <p className="text-[10px] font-black text-accent uppercase tracking-widest">Protocol Warning: No Signal Data Found. Import CSV first.</p>
-                </div>
-              )}
            </div>
          )}
       </div>

@@ -2,18 +2,36 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { initSentry, captureException } from './lib/sentry';
+import { initPostHog } from './lib/analytics';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
+// Initialize monitoring and analytics
+initSentry();
+initPostHog();
+
+// Global unhandled promise rejection tracker
 window.addEventListener('unhandledrejection', (event) => {
   const message = event.reason?.message || String(event.reason || '');
   if (message.includes('WebSocket') || message.includes('websocket')) {
     event.preventDefault();
+    return;
   }
+  // Log and report unhandled promise rejections
+  captureException(event.reason, { context: 'unhandledrejection' });
 });
 
+// Global uncaught error tracker
 window.addEventListener('error', (event) => {
   if (event.message?.includes('WebSocket') || event.message?.includes('websocket')) {
     event.preventDefault();
+    return;
   }
+  captureException(event.error || new Error(event.message), {
+    context: 'window.onerror',
+    filename: event.filename,
+    lineno: event.lineno,
+  });
 });
 
 // Suppress console errors for websocket and Recharts as they are expected or benign in this env
@@ -27,6 +45,9 @@ console.error = (...args) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );
+

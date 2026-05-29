@@ -32,6 +32,7 @@ import { FxnSessionRangeOptions, FXN_DEFAULT_OPTIONS } from '../../lib/fxnSessio
 import { normalizeDrawing, remapDrawingsForCandles } from '../../lib/drawingUtils';
 import { lookbackBarsForTimeframe, visibleWindowBars } from '../../lib/lookbackUtils';
 import DrawingEditToolbar from './DrawingEditToolbar';
+import DrawingSettingsDialog from './DrawingSettingsDialog';
 import { loadM1Candles } from '../../lib/candleLoader';
 import { buildTimeframe } from '../../lib/buildTimeframe';
 import { calcProfit, getContractSize } from '../../lib/tradeUtils';
@@ -239,6 +240,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   const [currentUnixTime, setCurrentUnixTime] = useState<number | null>(null);
   const currentUnixTimeRef = useRef<number | null>(null);
   const m1CandlesRef = useRef<any[]>([]);
+  const m1HistoryCandlesRef = useRef<any[]>([]);
   const playbackRef = useRef<any>(null);
   const closingTradesRef = useRef(new Set<string>());
 
@@ -247,6 +249,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   const [loading, setLoading] = useState(true);
   const [isInitializing, setIsInitializing] = useState(false);
   const [loadProgressData, setLoadProgressData] = useState<WorkspaceLoadProgress | null>(null);
+  const [hoverPoint, setHoverPoint] = useState<{ time: any; price: number } | null>(null);
 
   const [trades, setTrades] = useState<SessionTrade[]>([]);
   const [equityCurve, setEquityCurve] = useState<EquitySnapshot[]>([]);
@@ -257,6 +260,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   const [showStats, setShowStats] = useState(true);
   const [activeDrawingTool, setActiveDrawingTool] = useState<string | null>(null);
   const [pendingDrawingPoints, setPendingDrawingPoints] = useState<any[]>([]);
+  const [pendingTempDrawingId, setPendingTempDrawingId] = useState<string | null>(null);
   const [drawings, setDrawings] = useState<any[]>([]);
   const [timezone, setTimezone] = useState<string>(typeof window !== 'undefined' ? (window as any).__FX_TIMEZONE__ || 'UTC' : 'UTC');
   const [chartTimezone, setChartTimezone] = useState<string>(typeof window !== 'undefined' ? (window as any).__FX_TIMEZONE__ || 'UTC' : 'UTC');
@@ -269,7 +273,6 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   const [symbols, setSymbols] = useState<string[]>([]);
   const [isIndicatorPanelOpen, setIsIndicatorPanelOpen] = useState(false);
   const [isNewsPanelOpen, setIsNewsPanelOpen] = useState(false);
-  const [isJournalPanelOpen, setIsJournalPanelOpen] = useState(false);
   const [isOrderPanelOpen, setIsOrderPanelOpen] = useState(false);
   const [isAnalyticsPanelOpen, setIsAnalyticsPanelOpen] = useState(false);
   const [hideToolbar, setHideToolbar] = useState(false);
@@ -277,7 +280,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   const [showVolume, setShowVolume] = useState(true);
   const indicatorResultsRef = useRef<Map<string, any>>(new Map());
   const activeIndicatorsRef = indicatorResultsRef;
-  const [storedDrawingKey, setStoredDrawingKey] = useState<string>('');
+  const [storedDrawingKey, setStoredDrawingKey] = useState<string>(`fx-journal-session-drawings-${sessionId}`);
   const [isSessionComplete, setIsSessionComplete] = useState(false);
   const [bottomPanel, setBottomPanel] = useState<'trades' | 'pine' | 'analytics'>('trades');
   const [pineAccess, setPineAccess] = useState<'private' | 'public' | 'authorized'>('private');
@@ -314,10 +317,21 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   useEffect(() => { balanceRef.current = balance; }, [balance]);
   useEffect(() => { sessionRef.current = session; }, [session]);
   useEffect(() => {
-    if (session?.id) {
-      setStoredDrawingKey(`fx-journal-session-drawings-${session.id}`);
-    }
-  }, [session?.id]);
+    indicatorResultsRef.current.forEach((result) => result?.remove?.());
+    indicatorResultsRef.current.clear();
+    setStoredDrawingKey(`fx-journal-session-drawings-${sessionId}`);
+    setDrawings([]);
+    setPendingDrawingPoints([]);
+    setPendingTempDrawingId(null);
+    setSelectedDrawingId(null);
+    setDrawingEditPosition(null);
+    setCustomIndicators([]);
+    setActiveIndicatorNames(new Set(['Session Range', 'Volume']));
+    setShowVolume(true);
+    setActiveDrawingTool(null);
+    m1CandlesRef.current = [];
+    m1HistoryCandlesRef.current = [];
+  }, [sessionId]);
 
   useEffect(() => {
     if (!session?.id) return;
@@ -327,7 +341,8 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       if (Array.isArray(parsed)) {
         setCustomIndicators(parsed);
         setActiveIndicatorNames(prev => {
-          const next = new Set(prev);
+          const core = [...prev].filter(name => name === 'Session Range' || name === 'Volume');
+          const next = new Set(core.length ? core : ['Session Range', 'Volume']);
           parsed.filter((item: any) => item?.enabled).forEach((item: any) => next.add(item.name));
           return next;
         });
@@ -385,6 +400,31 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
     };
   }, [saveSessionProgress]);
 
+  const [activePositionTool, setActivePositionTool] = useState<PositionToolState | null>(null);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const [drawingEditPosition, setDrawingEditPosition] = useState<{ x: number, y: number } | null>(null);
+  const [isDrawingSettingsOpen, setIsDrawingSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (selectedDrawingId && !isDrawingSettingsOpen) {
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          handleDeleteDrawing(selectedDrawingId);
+        }
+        if (e.key === 'Escape') {
+          setSelectedDrawingId(null);
+        }
+      } else if (e.key === 'Escape') {
+        if (isDrawingSettingsOpen) setIsDrawingSettingsOpen(false);
+        else if (isIndicatorPanelOpen) setIsIndicatorPanelOpen(false);
+        else if (isSessionSettingsOpen) setIsSessionSettingsOpen(false);
+        setSelectedDrawingId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedDrawingId, isDrawingSettingsOpen, isIndicatorPanelOpen, isSessionSettingsOpen]);
+
   useEffect(() => {
     const persist = () => {
       saveSessionProgress();
@@ -399,32 +439,59 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [saveSessionProgress]);
-
-  const [activePositionTool, setActivePositionTool] = useState<PositionToolState | null>(null);
-  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
-  const [drawingEditPosition, setDrawingEditPosition] = useState<{ x: number, y: number } | null>(null);
   const currentCandle = visibleCandles[visibleCandles.length - 1];
   const currentPrice = Number(currentCandle?.close || 0);
   const currentCandleTimeLabel = useMemo(() => {
-    if (!currentCandle?.time) return '---';
-    const timeValue = typeof currentCandle.time === 'number'
-      ? new Date(currentCandle.time * 1000)
-      : new Date(currentCandle.time);
-    if (Number.isNaN(timeValue.getTime())) return String(currentCandle.time);
+    const targetCandle = hoverPoint 
+      ? allCandles.find(c => {
+          const ct = typeof c.time === 'number' ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+          const pt = typeof hoverPoint.time === 'number' ? hoverPoint.time : Math.floor(new Date(hoverPoint.time as string).getTime() / 1000);
+          return ct === pt;
+        }) || currentCandle
+      : currentCandle;
+
+    if (!targetCandle?.time) return '---';
+    const timeValue = typeof targetCandle.time === 'number'
+      ? new Date(targetCandle.time * 1000)
+      : new Date(targetCandle.time);
+    if (Number.isNaN(timeValue.getTime())) return String(targetCandle.time);
     return formatInTimeZone(timeValue, chartTimezone, 'MMM d, yyyy HH:mm zzz');
-  }, [currentCandle, chartTimezone]);
+  }, [currentCandle, chartTimezone, hoverPoint, allCandles]);
   const chartUtcOffset = useMemo(() => timezoneOffsetHours(chartTimezone, currentCandle?.time ? new Date((typeof currentCandle.time === 'number' ? currentCandle.time * 1000 : currentCandle.time)) : new Date()), [chartTimezone, currentCandle]);
+  
   const chartStatus = useMemo(() => {
-    if (!currentCandle) return null;
-    const timeValue = typeof currentCandle.time === 'number' ? new Date(currentCandle.time * 1000) : new Date(currentCandle.time);
+    // If user is hovering over a candle, show that candle's data instead of the current replay candle
+    const targetCandle = hoverPoint 
+      ? allCandles.find(c => {
+          const ct = typeof c.time === 'number' ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+          const pt = typeof hoverPoint.time === 'number' ? hoverPoint.time : Math.floor(new Date(hoverPoint.time as string).getTime() / 1000);
+          return ct === pt;
+        }) || currentCandle
+      : currentCandle;
+
+    if (!targetCandle) return null;
+    const timeValue = typeof targetCandle.time === 'number' ? new Date(targetCandle.time * 1000) : new Date(targetCandle.time);
     return {
-      time: Number.isNaN(timeValue.getTime()) ? String(currentCandle.time) : formatInTimeZone(timeValue, chartTimezone, 'EEE dd MMM yyyy HH:mm:ss zzz'),
-      open: Number(currentCandle.open || 0),
-      high: Number(currentCandle.high || 0),
-      low: Number(currentCandle.low || 0),
-      close: Number(currentCandle.close || 0),
+      time: Number.isNaN(timeValue.getTime()) ? String(targetCandle.time) : formatInTimeZone(timeValue, chartTimezone, 'EEE dd MMM yyyy HH:mm:ss zzz'),
+      open: Number(targetCandle.open || 0),
+      high: Number(targetCandle.high || 0),
+      low: Number(targetCandle.low || 0),
+      close: Number(targetCandle.close || 0),
+      isHovered: !!hoverPoint
     };
-  }, [currentCandle, chartTimezone]);
+  }, [currentCandle, chartTimezone, hoverPoint, allCandles]);
+  const effectiveFxnSessionOptions = useMemo(
+    () => {
+      const baseDate = currentCandle?.time
+        ? new Date(typeof currentCandle.time === 'number' ? currentCandle.time * 1000 : currentCandle.time)
+        : new Date();
+      return {
+        ...fxnSessionOptions,
+        estUtcOffset: -timezoneOffsetHours('America/New_York', baseDate),
+      };
+    },
+    [fxnSessionOptions, currentCandle]
+  );
 
   useEffect(() => {
     setSessionIndicatorOptions(prev => ({ ...prev, utcOffset: chartUtcOffset }));
@@ -432,21 +499,35 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
 
   const reloadHistoricalForTimeframe = useCallback(
     (candles: Candle[], tf: string, sessionStart: string, fromTf?: string) => {
+      // Calculate lookback based on current timeframe
+      const targetTF = tf.toUpperCase();
+      const sourceTF = (fromTf || session?.timeframe || 'M1').toUpperCase();
       const baseLookback = (session?.settings as { lookback?: number })?.lookback ?? 500;
-      const scaledLookback = lookbackBarsForTimeframe(baseLookback, fromTf || session?.timeframe || 'M1', tf);
+      const scaledLookback = lookbackBarsForTimeframe(baseLookback, sourceTF, targetTF);
+      const sourceCandles =
+        m1HistoryCandlesRef.current.length > 0
+          ? (buildTimeframe(m1HistoryCandlesRef.current as any, targetTF, chartTimezone) as unknown as Candle[])
+          : candles;
+      
+      // Get session start as unix timestamp
       const startUnix = Math.floor(new Date(sessionStart).getTime() / 1000);
-      const hist = candles.filter((c) => {
+      
+      // Filter all candles that are BEFORE session start to get historical candles
+      const hist = sourceCandles.filter((c) => {
         const t = typeof c.time === 'number' ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
         return t < startUnix;
       });
-      setHistoricalCandles(hist.slice(-scaledLookback));
+      
+      // Keep only the most recent N bars before session start
+      const sliced = hist.slice(-scaledLookback);
+      setHistoricalCandles(sliced);
     },
-    [session]
+    [session, chartTimezone]
   );
 
   useEffect(() => {
     if (!session || m1CandlesRef.current.length === 0) return;
-    const rebuilt = buildTimeframe(m1CandlesRef.current as any, session.timeframe.toUpperCase(), chartUtcOffset) as unknown as Candle[];
+    const rebuilt = buildTimeframe(m1CandlesRef.current as any, session.timeframe.toUpperCase(), chartTimezone) as unknown as Candle[];
     if (rebuilt.length === 0) return;
     const currentTime = currentUnixTimeRef.current;
     let nextIndex = currentIndexRef.current;
@@ -554,6 +635,19 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
     };
   }, [trades, balance, loading, session, currentCandle, getOpenTradePnl]);
 
+  const propFirmConfig = session?.settings?.propFirm;
+  const isPropFirmSession = Boolean(propFirmConfig?.enabled);
+  const propFirmDailyLossPct = useMemo(() => {
+    if (!isPropFirmSession || !session) return 0;
+    const today = new Date().toISOString().split('T')[0];
+    const todaysProfit = trades.filter(isTradeClosed).reduce((sum, trade) => {
+      const tradeTime = trade.exit_time || trade.entry_time;
+      const tradeDate = tradeTime ? new Date(tradeTime).toISOString().split('T')[0] : '';
+      return tradeDate === today ? sum + Number(trade.profit || 0) : sum;
+    }, 0);
+    return Math.max(0, -todaysProfit) / Math.max(1, Number(session.starting_balance || 1)) * 100;
+  }, [isPropFirmSession, session, trades, isTradeClosed]);
+
   const chartMarkers = useMemo(() => {
     return trades.flatMap(trade => {
       const markers = [];
@@ -604,7 +698,8 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
           sd,
           ed,
           (sessionData.settings as any)?.lookback || 500,
-          (msg, pct) => setLoadProgressData({ stage: 'db', percent: pct, message: msg })
+          (msg, pct) => setLoadProgressData({ stage: 'db', percent: pct, message: msg }),
+          chartTimezone
         );
 
         if (result.sessionCandles.length === 0) {
@@ -618,25 +713,53 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
           return;
         }
 
-        setHistoricalCandles(result.historicalCandles);
-
         if (normTF === 'M1') {
           m1CandlesRef.current = result.sessionCandles;
+          m1HistoryCandlesRef.current = [...result.historicalCandles, ...result.sessionCandles];
         } else {
           try {
-            const m1Hist = await loadM1Candles(normSymbol, sd, ed, (p) =>
+            const lookback = (sessionData.settings as any)?.lookback || 500;
+            const histStart = new Date(sd);
+            histStart.setUTCMinutes(histStart.getUTCMinutes() - lookback * TF_MINUTES[normTF]);
+            const m1Hist = await loadM1Candles(normSymbol, histStart.toISOString(), ed, (p) =>
               setLoadProgressData({ stage: 'db', percent: 15 + p.percent * 0.1, message: p.message })
             );
-            m1CandlesRef.current = m1Hist.length > 0 ? m1Hist : result.sessionCandles;
+            if (m1Hist.length > 0) {
+              const startUnix = Math.floor(new Date(sd).getTime() / 1000);
+              m1HistoryCandlesRef.current = m1Hist;
+              m1CandlesRef.current = m1Hist.filter((c) => {
+                const t = typeof c.time === 'number' ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+                return t >= startUnix;
+              });
+            } else {
+              m1CandlesRef.current = result.sessionCandles;
+              m1HistoryCandlesRef.current = [...result.historicalCandles, ...result.sessionCandles];
+            }
           } catch {
             m1CandlesRef.current = result.sessionCandles;
+            m1HistoryCandlesRef.current = [...result.historicalCandles, ...result.sessionCandles];
           }
         }
 
         // Build session candles (if timeframe is higher than M1, but result.sessionCandles might already be correct TF from loadCandlesWithHistory)
         // Adjust for chart timezone offset
-        const chartOffset = timezoneOffsetHours(chartTimezone, new Date(sd));
-        let finalCandles: Candle[] = result.sessionCandles;
+        let finalCandles: Candle[] = normTF === 'M1'
+          ? result.sessionCandles
+          : (
+              m1CandlesRef.current.length > 0
+                ? (buildTimeframe(m1CandlesRef.current as any, normTF, chartTimezone) as unknown as Candle[])
+                : result.sessionCandles
+            );
+        const finalHistorical = m1HistoryCandlesRef.current.length > 0
+          ? (buildTimeframe(m1HistoryCandlesRef.current as any, normTF, chartTimezone) as unknown as Candle[])
+              .filter((c) => {
+                const t = typeof c.time === 'number' ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+                return t < Math.floor(new Date(sd).getTime() / 1000);
+              })
+              .slice(-((sessionData.settings as any)?.lookback || 500))
+          : result.historicalCandles;
+
+        setHistoricalCandles(finalHistorical);
 
         // If they were loaded from DB in higher TF, they are already correct. 
         // If from storage (M1), we need to aggregate them if TF > M1.
@@ -699,6 +822,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         const localDrawingsRaw = (() => {
           try {
             const raw = window.localStorage.getItem(`fx-journal-session-drawings-${sessionId}`);
+            // Only load localStorage if it exists and is valid for THIS session
             return raw ? JSON.parse(raw) : [];
           } catch {
             return [];
@@ -713,10 +837,14 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
           text: d.text
         }));
 
+        // Merge DB drawings with localStorage drawings for this session only
+        // Filter out local drawings already in DB by ID
         const savedIds = new Set(loadedDrawings.map(d => d.id));
         const mergedDrawings = [
           ...loadedDrawings,
-          ...(Array.isArray(localDrawingsRaw) ? localDrawingsRaw.filter((d: any) => d?.id && !savedIds.has(d.id)) : [])
+          ...(Array.isArray(localDrawingsRaw) 
+            ? localDrawingsRaw.filter((d: any) => d?.id && !savedIds.has(d.id)) 
+            : [])
         ];
 
         setDrawings(remapDrawingsForCandles(mergedDrawings, finalCandles));
@@ -1016,19 +1144,16 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       currentUnixTimeRef.current = nextUnix;
       setCurrentUnixTime(nextUnix);
 
-      setVisibleCandles(prev => {
-        const next = [...prev, nextCandle];
-        visibleCandlesRef.current = next;
-        return next;
-      });
+      const windowBars = visibleWindowBars(sessionRef.current.timeframe);
+      const startIndex = nextIndex < 10 ? 0 : Math.max(0, nextIndex - windowBars);
+      const nextVisible = candles.slice(startIndex, nextIndex + 1);
+      visibleCandlesRef.current = nextVisible;
+      setVisibleCandles(nextVisible);
 
       await checkTradesClosure(nextCandle);
-      if (sessionRef.current) {
-        backtestSessionService.updateSession(sessionRef.current.id, {
-          current_candle_index: nextIndex,
-          current_candle_time: String(nextCandle.time),
-        }).catch(err => console.error('Failed to update session during playback:', err));
-      }
+      // Removed the per-candle database update here. 
+      // It was causing massive request congestion during playback.
+      // Progress is already saved when stopping playback and via 30s auto-save.
     } else {
       setIsPlaying(false);
       setIsSessionComplete(true);
@@ -1066,6 +1191,8 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   useEffect(() => {
     if (!chartInstance || visibleCandles.length === 0) return;
 
+    // Only update indicators if they've changed or if we need to refresh data
+    // Prevent the aggressive 'remove-and-re-add' on every single candle tick
     indicatorResultsRef.current.forEach((result, name) => {
       if (!activeIndicatorNames.has(name)) {
         result.remove();
@@ -1075,16 +1202,26 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
 
     activeIndicatorNames.forEach(name => {
       if (name === 'Volume' || name === 'Session Range') return;
-      const oldResult = indicatorResultsRef.current.get(name);
-      if (oldResult) oldResult.remove();
-
-      const custom = customIndicators.find(indicator => indicator.name === name);
-      const result = custom
-        ? createCustomIndicator(chartInstance, visibleCandles as any, custom.name, custom.source)
-        : applyIndicator(chartInstance, visibleCandles as any, name, {});
-      if (result) indicatorResultsRef.current.set(name, result);
+      
+      const existing = indicatorResultsRef.current.get(name);
+      // Only re-apply if it's a custom indicator (needs fresh scan) or if it doesn't exist
+      // Standard indicators are usually fast enough but we still want to avoid overkill
+      const isCustom = customIndicators.some(ind => ind.name === name);
+      
+      if (!existing || isCustom) {
+        if (existing) existing.remove();
+        const custom = customIndicators.find(indicator => indicator.name === name);
+        const result = custom
+          ? createCustomIndicator(chartInstance, visibleCandles as any, custom.name, custom.source)
+          : applyIndicator(chartInstance, visibleCandles as any, name, {});
+        if (result) indicatorResultsRef.current.set(name, result);
+      } else {
+        // If it's a standard indicator and it exists, we might need to update its data
+        // but many of these tools handle it internally if they have a reference to the series
+        // For now, let's keep it to only non-volume/non-range indicators
+      }
     });
-  }, [visibleCandles, activeIndicatorNames, chartInstance, customIndicators]);
+  }, [visibleCandles.length, activeIndicatorNames, chartInstance, customIndicators]);
 
   useEffect(() => {
     setShowVolume(activeIndicatorNames.has('Volume'));
@@ -1112,6 +1249,24 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       const lotSize = Math.max(0.01, Number(params.lotSize || 0.1));
       const stopLoss = params.stopLoss !== undefined && params.stopLoss !== null ? Number(params.stopLoss) : null;
       const takeProfit = params.takeProfit !== undefined && params.takeProfit !== null ? Number(params.takeProfit) : null;
+
+      const propFirmConfig = currentSession.settings?.propFirm;
+      const isPropFirm = Boolean(propFirmConfig?.enabled);
+      if (isPropFirm) {
+        const today = new Date().toISOString().split('T')[0];
+        const todaysProfit = tradesRef.current.filter(isTradeClosed).reduce((sum, trade) => {
+          const tradeDate = trade.exit_time ? new Date(trade.exit_time).toISOString().split('T')[0] : new Date(trade.entry_time).toISOString().split('T')[0];
+          return tradeDate === today ? sum + Number(trade.profit || 0) : sum;
+        }, 0);
+        const todayLossPct = Math.max(0, -todaysProfit) / Math.max(1, Number(currentSession.starting_balance || 1)) * 100;
+
+        if (propFirmConfig?.maxDailyLossPct && todayLossPct >= propFirmConfig.maxDailyLossPct) {
+          throw new Error(`Prop Firm daily loss limit reached (${propFirmConfig.maxDailyLossPct}%). No new entry allowed today.`);
+        }
+        if (propFirmConfig?.maxDrawdownPct && stats.maxDrawdown >= propFirmConfig.maxDrawdownPct) {
+          throw new Error(`Prop Firm max drawdown threshold exceeded (${propFirmConfig.maxDrawdownPct}%).`);
+        }
+      }
 
       const isLong = direction === 'BUY';
       if (stopLoss !== null && stopLoss === entryPrice) throw new Error('Stop loss cannot equal entry price.');
@@ -1173,7 +1328,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       console.error("Trade execution failed:", err);
       setChartError(`Trade execution failed: ${err.message}`);
     }
-  }, [user?.id, chartSeries]);
+  }, [user?.id, chartSeries, stats, isTradeClosed]);
 
   const handleChartPointClick = async (point: { time: any; price: number; direction?: 'BUY' | 'SELL' }) => {
     if (!session) return;
@@ -1235,6 +1390,27 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
 
     if (nextPoints.length < required) {
       setPendingDrawingPoints(nextPoints);
+
+      // On first click for multi-point tools, create a local temporary drawing
+      if (nextPoints.length === 1) {
+        const tempId = `temp-${Date.now()}`;
+        const tempDrawing: any = {
+          id: tempId,
+          session_id: session.id,
+          user_id: user.id,
+          type: activeDrawingTool,
+          points: nextPoints,
+          style: { color: '#f8fafc', lineWidth: 1 },
+          text: activeDrawingTool === 'Text' ? 'New Text' : undefined,
+        };
+        setDrawings(prev => [...prev, tempDrawing]);
+        setPendingTempDrawingId(tempId);
+        setSelectedDrawingId(tempId);
+      } else if (pendingTempDrawingId) {
+        // Update existing temp drawing points while the user is still drawing
+        setDrawings(prev => prev.map(d => d.id === pendingTempDrawingId ? { ...d, points: nextPoints } : d));
+      }
+
       return;
     }
 
@@ -1248,20 +1424,36 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         points: savePoints, style: { color: '#f8fafc', lineWidth: 1 },
         text: activeDrawingTool === 'Text' ? 'New Text' : undefined
       });
-      setDrawings(prev => [...prev, {
+
+      const savedObj = {
         id: newDrawing.id,
         type: newDrawing.type,
         points: newDrawing.points,
         style: newDrawing.style,
         text: newDrawing.text
-      }]);
+      };
+
+      // Replace temp drawing if present, otherwise append
+      if (pendingTempDrawingId) {
+        setDrawings(prev => prev.map(d => d.id === pendingTempDrawingId ? savedObj : d));
+      } else {
+        setDrawings(prev => [...prev, savedObj]);
+      }
+
       setPendingDrawingPoints([]);
+      setPendingTempDrawingId(null);
       setActiveDrawingTool(null);
     } catch (err) { console.error(err); }
   };
 
   const handleDeleteDrawing = async (id: string) => {
     try {
+      if (id.startsWith?.('temp-')) {
+        // Local temp drawing — just remove locally
+        setDrawings(prev => prev.filter(d => d.id !== id));
+        if (pendingTempDrawingId === id) setPendingTempDrawingId(null);
+        return;
+      }
       await backtestSessionService.deleteDrawing(id);
       setDrawings(prev => prev.filter(d => d.id !== id));
     } catch (err) {
@@ -1287,11 +1479,14 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       nextDrawing = normalizeDrawing(nextDrawing, candleSource);
     }
     setDrawings(prev => prev.map(d => d.id === id ? nextDrawing : d));
-    backtestSessionService.updateDrawing(id, {
-      points: nextDrawing.points,
-      style: nextDrawing.style,
-      text: nextDrawing.text
-    }).catch(err => console.error('Failed to update drawing:', err));
+    // If this is a temporary drawing (created locally prior to server save), skip server update
+    if (!id.startsWith?.('temp-')) {
+      backtestSessionService.updateDrawing(id, {
+        points: nextDrawing.points,
+        style: nextDrawing.style,
+        text: nextDrawing.text
+      }).catch(err => console.error('Failed to update drawing:', err));
+    }
   }, [drawings, visibleCandles]);
 
   const handleToggleIndicator = useCallback(async (name: string) => {
@@ -1354,20 +1549,26 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
 
   const handleTimeframeChange = useCallback(
     async (newTF: string) => {
-      if (!session || newTF === session.timeframe) return;
+      if (!session) return;
+      const targetTF = newTF.toUpperCase();
+      if (targetTF === session.timeframe?.toUpperCase()) return;
       try {
         let nextCandles: Candle[] = [];
         const currentUnix = currentUnixTimeRef.current;
 
         if (m1CandlesRef.current.length > 0) {
-          nextCandles = buildTimeframe(m1CandlesRef.current as any, newTF, chartUtcOffset) as unknown as Candle[];
+          nextCandles = buildTimeframe(m1CandlesRef.current as any, targetTF, chartTimezone) as unknown as Candle[];
         }
 
         if (nextCandles.length === 0) return;
 
+        // Update chart with new timeframe candles
         setAllCandles(nextCandles);
-        reloadHistoricalForTimeframe(nextCandles, newTF, session.start_date, session.timeframe);
+        
+        // Reload historical candles for the new timeframe
+        reloadHistoricalForTimeframe(nextCandles, targetTF, session.start_date, session.timeframe);
 
+        // Find the current index in the new timeframe
         let safeIndex = 0;
         if (currentUnix) {
           const foundIndex = nextCandles.findIndex((c, i) => {
@@ -1389,27 +1590,26 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         currentIndexRef.current = safeIndex;
         setCurrentIndex(safeIndex);
 
+        // Update visible candles with new window
         const windowBars = visibleWindowBars(newTF);
         const startIndex = safeIndex < 10 ? 0 : Math.max(0, safeIndex - windowBars);
         setVisibleCandles(nextCandles.slice(startIndex, safeIndex + 1));
 
+        // Remap and update drawings to snap to new timeframe candles
         setDrawings((prev) => remapDrawingsForCandles(prev, nextCandles));
 
+        // Update session timeframe in state and database
         setSession((prev) => (prev ? { ...prev, timeframe: newTF } : null));
         await backtestSessionService.updateSession(session.id, { timeframe: newTF });
       } catch (err) {
         console.error('TF change error:', err);
       }
     },
-    [session, chartUtcOffset, reloadHistoricalForTimeframe, visibleWindowBars]
+    [session, chartTimezone, reloadHistoricalForTimeframe, visibleWindowBars]
   );
 
-  if (loading) {
-    if (loadProgressData) return <CandleLoadingScreen progress={loadProgressData} symbol={session?.symbol?.toUpperCase()} />;
-    return <div className="fixed inset-0 z-[9999] bg-[#0a0a0f] flex items-center justify-center text-white">Loading session...</div>;
-  }
-  if (isInitializing) {
-    return <div className="fixed inset-0 z-[9999] bg-[#0a0a0f] flex items-center justify-center text-white">Loading session...</div>;
+  if (!session) {
+    return <BacktestWorkspaceSkeleton />;
   }
   if (loadError) {
     return (
@@ -1458,7 +1658,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
                 <span className="mx-2 text-zinc-600">/</span>
                 {session.name || 'SESSION'}
               </span>
-              <span className="text-[8px] text-zinc-500 uppercase font-black tracking-[0.3em] mt-0.5">FX JOURNAL ENGINE • {session.timeframe}</span>
+              <span className="text-[8px] text-zinc-500 uppercase font-black tracking-[0.3em] mt-0.5">Session Replay Engine • {session.timeframe}</span>
             </div>
           </div>
 
@@ -1481,10 +1681,32 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
             </div>
             <button
               onClick={() => setShowTimezoneSelector(!showTimezoneSelector)}
-              className="h-10 px-3 rounded-lg text-[9px] font-black uppercase tracking-widest bg-white/[0.03] border border-white/5 text-zinc-400 hover:text-white hover:bg-white/[0.05] transition-all"
+              className="h-10 px-3 rounded-lg text-[9px] font-black uppercase tracking-widest bg-white/[0.03] border border-white/5 text-zinc-400 hover:text-white hover:bg-white/[0.05] transition-all relative"
               title="Change chart timezone"
             >
               {chartTimezone.split('/')[1] || chartTimezone}
+              {showTimezoneSelector && (
+                <div className="absolute top-full mt-1 left-0 z-50 bg-[#0a0b0d] border border-white/10 rounded-lg shadow-xl min-w-[220px] max-h-64 overflow-y-auto">
+                  {CHART_TIMEZONES.map(tz => (
+                    <button
+                      key={tz}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setChartTimezone(tz);
+                        setShowTimezoneSelector(false);
+                      }}
+                      className={cn(
+                        "w-full text-left px-4 py-2 text-[9px] font-bold uppercase tracking-wider transition-all",
+                        chartTimezone === tz 
+                          ? "bg-accent/20 text-accent" 
+                          : "text-white/60 hover:text-white hover:bg-white/5"
+                      )}
+                    >
+                      {tz}
+                    </button>
+                  ))}
+                </div>
+              )}
             </button>
           </nav>
         </div>
@@ -1675,6 +1897,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
                 setChartSeries(series);
                 setChartContainer(container);
               }}
+              onHoverChange={setHoverPoint}
               onChartError={setChartError}
               selectedDrawingId={selectedDrawingId}
               onSelectDrawing={(id, pos) => { setSelectedDrawingId(id); setDrawingEditPosition(pos); }}
@@ -1687,6 +1910,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
               onUpdateTrade={(tradeId, updates) => updateTrade(tradeId, updates)}
               symbol={session?.symbol}
               showVolume={showVolume}
+              timezone={chartTimezone}
             />
 
             {chartInstance && chartReady && (
@@ -1695,10 +1919,10 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
                   <FxnSessionOverlay
                     chart={chartInstance}
                     series={chartSeries}
-                    candles={visibleCandles}
+                    candles={[...historicalCandles, ...visibleCandles]}
                     symbol={session.symbol}
                     timeframe={session.timeframe}
-                    options={fxnSessionOptions}
+                    options={effectiveFxnSessionOptions}
                   />
                 )}
                 {isSessionComplete && (
@@ -1725,9 +1949,20 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
                 )}
                 {selectedDrawingId && drawingEditPosition && (
                   <DrawingEditToolbar
-                    drawing={drawings.find(d => d.id === selectedDrawingId)} position={drawingEditPosition} onDelete={() => handleDeleteDrawing(selectedDrawingId!)}
+                    drawing={drawings.find(d => d.id === selectedDrawingId)} 
+                    position={drawingEditPosition} 
+                    onDelete={() => handleDeleteDrawing(selectedDrawingId!)}
                     onUpdate={(updates) => handleUpdateDrawing(selectedDrawingId!, updates)}
                     onDeselect={() => setSelectedDrawingId(null)}
+                    onOpenSettings={() => setIsDrawingSettingsOpen(true)}
+                  />
+                )}
+
+                {isDrawingSettingsOpen && selectedDrawingId && (
+                  <DrawingSettingsDialog
+                    drawing={drawings.find(d => d.id === selectedDrawingId)}
+                    onClose={() => setIsDrawingSettingsOpen(false)}
+                    onSave={(updates) => handleUpdateDrawing(selectedDrawingId!, updates)}
                   />
                 )}
               </div>
@@ -1784,10 +2019,13 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
               </div>
 
               <div className="flex items-center gap-6">
-                <div className="flex items-center gap-4 text-[10px] font-black uppercase tracking-[0.1em] text-zinc-500 border-x border-white/5 px-6 h-11 tabular-nums">
+                <div className={cn(
+                  "flex items-center gap-4 text-[10px] font-black uppercase tracking-[0.1em] border-x border-white/5 px-6 h-11 tabular-nums transition-colors",
+                  chartStatus?.isHovered ? "text-white bg-white/[0.02]" : "text-zinc-500"
+                )}>
                   {chartStatus ? (
                     <>
-                      <span className="text-zinc-600">{chartStatus.time}</span>
+                      <span className={cn(chartStatus.isHovered ? "text-accent" : "text-zinc-600")}>{chartStatus.time}</span>
                       <span className="text-emerald-500"><span className="text-zinc-700 mr-1.5">O</span>{Number(chartStatus.open ?? 0).toFixed(5)}</span>
                       <span className="text-zinc-300"><span className="text-zinc-700 mr-1.5">H</span>{Number(chartStatus.high ?? 0).toFixed(5)}</span>
                       <span className="text-zinc-300"><span className="text-zinc-700 mr-1.5">L</span>{Number(chartStatus.low ?? 0).toFixed(5)}</span>
@@ -1945,19 +2183,87 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
               )}
 
               {bottomPanel === 'analytics' && (
-                <div className="flex-1 grid grid-cols-5 gap-4 p-6">
-                  {[
-                    { label: 'EQUITY', value: formatCurrency(stats.equity), color: 'text-white' },
-                    { label: 'WIN RATE', value: `${stats.winRate.toFixed(1)}%`, color: 'text-emerald-400' },
-                    { label: 'PROFIT FACTOR', value: stats.profitFactor.toFixed(2), color: 'text-sky-400' },
-                    { label: 'TOTAL TRADES', value: String(stats.totalTrades), color: 'text-zinc-300' },
-                    { label: 'MAX DRAWDOWN', value: `${stats.maxDrawdown.toFixed(1)}%`, color: 'text-red-400' },
-                  ].map((item) => (
-                    <div key={item.label} className="rounded-xl border border-white/5 bg-white/[0.02] p-5 flex flex-col justify-between hover:border-white/10 transition-all group">
-                      <div className="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-600 group-hover:text-zinc-400 transition-colors">{item.label}</div>
-                      <div className={cn("text-xl font-black tabular-nums transition-transform group-hover:scale-105 origin-left", item.color)}>{item.value}</div>
+                <div className="flex-1 flex flex-col gap-6 p-6">
+                  <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <div className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Backtest Performance</div>
+                        <h3 className="text-2xl font-black tracking-tight text-white">Analytics Dashboard</h3>
+                      </div>
+                      <div className="text-sm text-zinc-400">Review equity, risk, and outcome metrics for the current replay.</div>
                     </div>
-                  ))}
+                    <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+                      {[
+                        { label: 'Equity', value: formatCurrency(stats.equity), color: 'text-white' },
+                        { label: 'Win Rate', value: `${stats.winRate.toFixed(1)}%`, color: 'text-emerald-400' },
+                        { label: 'Profit Factor', value: stats.profitFactor.toFixed(2), color: 'text-sky-400' },
+                        { label: 'Total Trades', value: String(stats.totalTrades), color: 'text-zinc-300' },
+                        { label: 'Max Drawdown', value: `${stats.maxDrawdown.toFixed(1)}%`, color: 'text-red-400' },
+                      ].map((item) => (
+                        <div key={item.label} className="rounded-3xl border border-white/5 bg-[#020202] p-5 flex flex-col gap-3">
+                          <div className="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-500">{item.label}</div>
+                          <div className={cn('text-lg font-black tabular-nums', item.color)}>{item.value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 xl:grid-cols-2">
+                    <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Performance Summary</div>
+                          <h4 className="text-base font-black text-white">Outcome by trade type</h4>
+                        </div>
+                        <div className="text-sm text-zinc-400">Fast review of core replay metrics</div>
+                      </div>
+                      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
+                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Avg Win</div>
+                          <div className="mt-2 text-xl font-black text-emerald-400">{formatCurrency(stats.avgWin)}</div>
+                        </div>
+                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
+                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Avg Loss</div>
+                          <div className="mt-2 text-xl font-black text-red-400">{formatCurrency(stats.avgLoss)}</div>
+                        </div>
+                      </div>
+                      <div className="mt-5 space-y-3 text-[10px] text-zinc-400">
+                        <div>Best trade: {formatCurrency(stats.bestTrade)}</div>
+                        <div>Worst trade: {formatCurrency(stats.worstTrade)}</div>
+                        <div>Open risk is managed with the current session risk percentage.</div>
+                      </div>
+                    </div>
+                    <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Rule Check</div>
+                          <h4 className="text-base font-black text-white">Prop Firm Status</h4>
+                        </div>
+                        <span className={cn(
+                          'rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em]',
+                          isPropFirmSession ? 'bg-accent/15 text-accent' : 'bg-white/5 text-zinc-400'
+                        )}
+                      >
+                        {isPropFirmSession ? 'Active' : 'Standard'}
+                      </span>
+                      </div>
+                      <div className="mt-5 grid gap-3">
+                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
+                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Daily loss used</div>
+                          <div className="mt-2 text-xl font-black text-white">{propFirmDailyLossPct.toFixed(1)}%</div>
+                        </div>
+                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
+                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Allowed max drawdown</div>
+                          <div className="mt-2 text-xl font-black text-white">{propFirmConfig?.maxDrawdownPct ?? '—'}%</div>
+                        </div>
+                      </div>
+                      {isPropFirmSession && (
+                        <div className="mt-5 rounded-2xl bg-accent/5 border border-accent/15 p-4 text-[10px] text-zinc-300">
+                          This Prop Firm session enforces daily loss and drawdown budgets while trading.
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1969,6 +2275,39 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         {/* Right Session Feed / Side-panel */}
         <aside className="w-[340px] shrink-0 bg-[#0a0b0d] border-l border-white/5 flex flex-col p-6 space-y-6 overflow-y-auto custom-scrollbar">
           <SessionTradingPanel balance={balance} currentPrice={currentCandle?.close || 0} symbol={session.symbol} onExecute={executeTrade} riskPerTradePct={session.risk_per_trade_pct} />
+
+          {isPropFirmSession && (
+            <div className="rounded-3xl border border-accent/20 bg-white/5 p-4 space-y-3 text-sm text-white">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-black uppercase tracking-[0.25em] text-accent">Prop Firm Rules</div>
+                  <p className="text-[11px] text-zinc-300">Keep trades inside funded account risk limits.</p>
+                </div>
+                <span className="rounded-full bg-accent/20 px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em] text-accent">Active</span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-400">
+                <div className="rounded-2xl bg-black/20 p-3">
+                  <div className="text-[9px] text-zinc-500">Max DD</div>
+                  <div className="mt-2 text-white">{propFirmConfig?.maxDrawdownPct ?? 0}%</div>
+                </div>
+                <div className="rounded-2xl bg-black/20 p-3">
+                  <div className="text-[9px] text-zinc-500">Daily Loss</div>
+                  <div className="mt-2 text-white">{propFirmConfig?.maxDailyLossPct ?? 0}%</div>
+                </div>
+                <div className="rounded-2xl bg-black/20 p-3">
+                  <div className="text-[9px] text-zinc-500">Min Days</div>
+                  <div className="mt-2 text-white">{propFirmConfig?.minTradingDays ?? 0}</div>
+                </div>
+                <div className="rounded-2xl bg-black/20 p-3">
+                  <div className="text-[9px] text-zinc-500">Max Trades</div>
+                  <div className="mt-2 text-white">{propFirmConfig?.maxTradesPerDay ?? 0}</div>
+                </div>
+              </div>
+              <div className="rounded-2xl bg-black/10 p-3 text-[10px] text-zinc-300">
+                Daily loss used for session rules is calculated from exits today against your starting capital.
+              </div>
+            </div>
+          )}
 
           <div className="flex-1 flex flex-col gap-5 overflow-hidden">
             <div className="flex bg-white/[0.03] p-1 rounded-xl border border-white/5">
@@ -2168,49 +2507,6 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         </div>
       )}
 
-      {isJournalPanelOpen && (
-        <div className="fixed inset-0 z-[10002] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-[600px] h-[80vh] bg-[#0a0b0d] border border-white/10 rounded-[32px] shadow-3xl p-10 flex flex-col overflow-hidden animate-in zoom-in-95 duration-300">
-            <div className="flex items-center justify-between mb-8 shrink-0">
-              <div>
-                <h3 className="text-lg font-black uppercase tracking-[0.2em] text-white">Entry Log</h3>
-                <p className="text-[10px] text-zinc-500 font-black uppercase tracking-widest mt-1">REPLICATE SUCCESS · ANALYZE FAILURE</p>
-              </div>
-              <button onClick={() => setIsJournalPanelOpen(false)} className="h-10 w-10 bg-white/5 rounded-full flex items-center justify-center hover:bg-white/10 transition-all"><X className="w-5 h-5 text-zinc-500" /></button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto custom-scrollbar pr-4 space-y-8">
-              <div className="grid grid-cols-3 gap-6">
-                {[
-                  { label: 'SYMBOL', value: session.symbol },
-                  { label: 'PRICE', value: (currentCandle?.close || 0).toFixed(5) },
-                  { label: 'DATE', value: new Date().toLocaleDateString() },
-                ].map(i => (
-                  <div key={i.label} className="p-4 bg-white/[0.02] border border-white/5 rounded-2xl">
-                    <div className="text-[8px] font-black text-zinc-600 uppercase tracking-widest mb-1">{i.label}</div>
-                    <div className="text-xs font-black text-white">{i.value}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-3">
-                <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Cognitive Analysis</label>
-                <textarea className="w-full h-40 bg-black/40 border border-white/5 rounded-[24px] p-6 text-sm text-zinc-300 outline-none focus:border-accent/30 transition-all leading-relaxed" placeholder="Describe your psychological state and technical confluence..." />
-              </div>
-
-              <div className="h-48 border-2 border-dashed border-white/5 rounded-[24px] flex flex-col items-center justify-center gap-4 bg-white/[0.01] hover:bg-white/[0.02] transition-all cursor-pointer">
-                <div className="h-12 w-12 rounded-full bg-white/5 flex items-center justify-center text-zinc-400"><Plus className="w-6 h-6" /></div>
-                <span className="text-[9px] font-black text-zinc-600 uppercase tracking-widest">Attach Market Snapshot</span>
-              </div>
-            </div>
-
-            <div className="pt-8 shrink-0 flex justify-end gap-4 border-t border-white/5 mt-8">
-              <button onClick={() => setIsJournalPanelOpen(false)} className="px-8 py-3 bg-white/5 text-zinc-400 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-white/10 transition-all">Discard</button>
-              <button className="px-10 py-3 bg-accent text-black rounded-xl text-[10px] font-black uppercase tracking-widest hover:scale-105 transition-all">Save Log</button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {isSymbolSearchOpen && (
         <div className="fixed inset-0 z-[10005] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -2273,7 +2569,12 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
             showLondon: options.sessions?.[1]?.enabled ?? true,
             showNY: options.sessions?.[2]?.enabled ?? true,
             showPrevDayHiLo: options.showDailyDivider ?? true,
-            estUtcOffset: 5,
+            showLastWeekHiLo: options.showSessionDivider ?? false,
+            showADR: true,
+            asianColor: options.sessions?.[0]?.color ?? FXN_DEFAULT_OPTIONS.asianColor,
+            londonColor: options.sessions?.[1]?.color ?? FXN_DEFAULT_OPTIONS.londonColor,
+            nyColor: options.sessions?.[2]?.color ?? FXN_DEFAULT_OPTIONS.nyColor,
+            estUtcOffset: options.utcOffset ?? FXN_DEFAULT_OPTIONS.estUtcOffset,
           });
         }}
         initialOptions={sessionIndicatorOptions}

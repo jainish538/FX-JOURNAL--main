@@ -18,10 +18,11 @@ export function lookbackBarsForTimeframe(baseLookback: number, fromTf: string, t
 
 export function visibleWindowBars(timeframe: string): number {
   const tf = timeframe.toUpperCase();
-  if (tf === 'M1') return 120;
-  if (tf === 'M5') return 100;
-  if (tf === 'M15' || tf === 'M30') return 80;
-  if (tf === 'H1') return 60;
+  if (tf === 'M1') return 2880;
+  if (tf === 'M5') return 576;
+  if (tf === 'M15') return 192;
+  if (tf === 'M30') return 120;
+  if (tf === 'H1') return 72;
   if (tf === 'H4') return 48;
   return 40;
 }

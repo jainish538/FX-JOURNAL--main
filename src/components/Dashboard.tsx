@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Trade, Strategy } from '../types';
 import EquityChart from './EquityChart';
+import { calcProfit } from '../lib/tradeUtils';
 import { DollarSign, Clock, Target, TrendingUp, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Award, PieChart, Activity, Globe, BrainCircuit, Zap, Trash2, Loader2, X } from 'lucide-react';
 import { formatCurrency, cn } from '../lib/utils';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths } from 'date-fns';
@@ -126,10 +127,14 @@ export default function Dashboard({
 
   const timeframeStats = useMemo(() => {
     const pnl = timeframeTrades.reduce((acc, t) => {
-      if (t.status === 'Closed' && t.pnl !== undefined) return acc + t.pnl;
-      if (t.status === 'Open' && t.entryPrice && t.exitPrice) {
-        const mult = t.type === 'Long' ? 1 : -1;
-        return acc + (t.exitPrice - t.entryPrice) * mult * t.quantity * 100;
+      if (t.status === 'Closed' && typeof t.pnl === 'number') return acc + t.pnl;
+      if (t.entryPrice !== undefined && t.exitPrice !== undefined && t.exitPrice !== null) {
+        const side = t.type === 'Long' ? 'buy' : 'sell';
+        try {
+          return acc + calcProfit(side, Number(t.entryPrice), Number(t.exitPrice), Number(t.quantity || 0), t.symbol || '');
+        } catch (e) {
+          return acc;
+        }
       }
       return acc;
     }, 0);
@@ -146,21 +151,29 @@ export default function Dashboard({
     return { pnl, growth, winRate };
   }, [timeframeTrades]);
 
+  // Base account (starting balance) used for growth math. The chart itself tracks P&L
+  // so its tooltip matches the selected timeframe result.
+  const baseAccount = Number(user?.user_metadata?.starting_balance) || 1000;
+
   const chartData = useMemo(() => {
     let runningPnl = 0;
     const history = timeframeTrades.map(t => {
       let pnl = 0;
-      if (t.status === 'Closed' && t.pnl !== undefined) {
+      if (t.status === 'Closed' && typeof t.pnl === 'number') {
         pnl = t.pnl;
-      } else if (t.status === 'Open' && t.entryPrice && t.exitPrice) {
-        const mult = t.type === 'Long' ? 1 : -1;
-        pnl = (t.exitPrice - t.entryPrice) * mult * t.quantity * 100;
+      } else if (t.entryPrice !== undefined && t.exitPrice !== undefined && t.exitPrice !== null) {
+        try {
+          const side = t.type === 'Long' ? 'buy' : 'sell';
+          pnl = calcProfit(side, Number(t.entryPrice), Number(t.exitPrice), Number(t.quantity || 0), t.symbol || '');
+        } catch (e) {
+          pnl = 0;
+        }
       }
-      
+
       runningPnl += pnl;
       return {
         date: formatInTimeZone(new Date(t.exitDate || t.entryDate), timezone, 'MMM d'),
-        value: runningPnl
+        value: Number(runningPnl.toFixed(2))
       };
     });
 
@@ -173,14 +186,14 @@ export default function Dashboard({
       }
       return [{ date: 'No Data', value: 0 }];
     }
-    
+
     // Ensure at least two points
     if (history.length === 1) {
        return [{ date: 'Launch', value: 0 }, ...history];
     }
-    
+
     return history;
-  }, [timeframeTrades, trades]);
+  }, [timeframeTrades, trades, timezone]);
 
   const strategyStats = useMemo(() => {
     return strategies.map(strat => {

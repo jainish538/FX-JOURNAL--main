@@ -8,12 +8,14 @@ import { cn } from '../../lib/utils';
 import Papa from 'papaparse';
 import { FinageService } from '../../services/finageService';
 import ChartView from './ChartView';
+import { fromZonedTime } from 'date-fns-tz';
 
 interface FileJob {
   id: string;
   file: File;
   symbol: string;
   timeframe: string;
+  sourceTimezone: string;
   marketType: string;
   status: 'pending' | 'uploading' | 'success' | 'error';
   totalRows: number;
@@ -26,6 +28,35 @@ interface FileJob {
 
 const TIMEFRAMES = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 const MARKET_TYPES = ['forex', 'crypto', 'indices', 'commodities', 'stocks'];
+const SOURCE_TIMEZONES = [
+  'UTC',
+  'Europe/Athens',
+  'Europe/London',
+  'America/New_York',
+  'Asia/Kolkata',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+];
+
+function normalizeCsvTime(raw: string): string {
+  let timeStr = String(raw || '').trim();
+  timeStr = timeStr.replace(/UTC([+-])/, '$1');
+  const dateParts = timeStr.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+  if (dateParts) {
+    const [full, day, month, year] = dateParts;
+    timeStr = timeStr.replace(full, `${year}-${month}-${day}`);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(timeStr)) timeStr += ' 00:00:00';
+  return timeStr;
+}
+
+function parseCsvTime(raw: string, sourceTimezone: string): Date | null {
+  const timeStr = normalizeCsvTime(raw);
+  if (!timeStr) return null;
+  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(timeStr);
+  const date = hasExplicitZone ? new Date(timeStr) : fromZonedTime(timeStr, sourceTimezone || 'UTC');
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 export default function CandleImport({ user }: { user: any }) {
   const [jobs, setJobs] = useState<FileJob[]>([]);
@@ -128,6 +159,7 @@ export default function CandleImport({ user }: { user: any }) {
         file,
         symbol,
         timeframe,
+        sourceTimezone: 'UTC',
         marketType: 'forex',
         status: 'pending',
         totalRows: 0,
@@ -184,21 +216,11 @@ export default function CandleImport({ user }: { user: any }) {
 
             for (const row of data) {
                try {
-                  let timeStr = row[timeKey as string];
+                  const timeStr = row[timeKey as string];
                   if (!timeStr) { invalidCount++; continue; }
 
-                  timeStr = timeStr.replace(/UTC([+-])/, '$1');
-                  const dateParts = timeStr.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
-                  if (dateParts) {
-                    const [full, day, month, year] = dateParts;
-                    timeStr = timeStr.replace(full, `${year}-${month}-${day}`);
-                  }
-                  
-                  // if there is a space without time, add time
-                  if (timeStr.length === 10) timeStr += " 00:00:00";
-                  
-                  const date = new Date(timeStr);
-                  if (isNaN(date.getTime())) { invalidCount++; continue; }
+                  const date = parseCsvTime(timeStr, job.sourceTimezone);
+                  if (!date) { invalidCount++; continue; }
 
                   const open = parseFloat(row[openKey as string]);
                   const high = parseFloat(row[highKey as string]);
@@ -219,7 +241,7 @@ export default function CandleImport({ user }: { user: any }) {
                      low,
                      close,
                      volume: isNaN(volume) ? 0 : volume,
-                     source: 'csv_import'
+                     source: `csv_import:${job.sourceTimezone}`
                   });
                } catch (e) {
                   invalidCount++;
@@ -477,7 +499,7 @@ export default function CandleImport({ user }: { user: any }) {
                      </div>
 
                      {job.status === 'pending' && (
-                        <div className="grid grid-cols-3 gap-4 relative z-10">
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 relative z-10">
                            <div className="space-y-2">
                               <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">Symbol</label>
                               <input 
@@ -505,6 +527,16 @@ export default function CandleImport({ user }: { user: any }) {
                                  className="w-full bg-black/40 border border-white/10 rounded-xl p-3 text-xs font-black text-white outline-none focus:border-accent/40 uppercase"
                               >
                                  {MARKET_TYPES.map(mt => <option key={mt} value={mt}>{mt}</option>)}
+                              </select>
+                           </div>
+                           <div className="space-y-2">
+                              <label className="text-[9px] font-black text-text-muted uppercase tracking-widest ml-1">Source TZ</label>
+                              <select
+                                 value={job.sourceTimezone}
+                                 onChange={(e) => updateJob(job.id, { sourceTimezone: e.target.value })}
+                                 className="w-full bg-black/40 border border-white/10 rounded-xl p-3 text-xs font-black text-white outline-none focus:border-accent/40"
+                              >
+                                 {SOURCE_TIMEZONES.map(tz => <option key={tz} value={tz}>{tz}</option>)}
                               </select>
                            </div>
                         </div>

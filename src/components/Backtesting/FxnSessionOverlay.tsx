@@ -100,13 +100,15 @@ export default function FxnSessionOverlay({
 
     data.sessions.forEach((s) => {
       const x0 = timeToX(s.startTime);
-      const x1 = timeToX(s.extendUntilTime);
+      const xEnd = timeToX(s.endTime);
+      const xExtend = timeToX(s.extendUntilTime);
       const yH = series.priceToCoordinate(s.high);
       const yL = series.priceToCoordinate(s.low);
-      if (x0 == null || x1 == null || yH == null || yL == null) return;
+      if (x0 == null || xEnd == null || yH == null || yL == null) return;
 
-      const left = Math.min(x0, x1);
-      const right = Math.max(x0, x1);
+      const left = Math.min(x0, xEnd);
+      const right = Math.max(x0, xEnd);
+      const lineRight = xExtend == null ? right : Math.max(right, xExtend);
       const top = Math.min(yH, yL);
       const bottom = Math.max(yH, yL);
 
@@ -127,7 +129,7 @@ export default function FxnSessionOverlay({
         items.push({
           type: 'hline',
           left,
-          right,
+          right: lineRight,
           top: y,
           bottom: y,
           color: i === 2 ? '#f97316' : s.color,

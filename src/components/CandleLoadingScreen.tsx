@@ -87,18 +87,10 @@ export function CandleLoadingScreen({ progress, symbol }: {
 
         {/* Brand Text */}
         <div className="text-center space-y-2">
-          <motion.h1 
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ delay: 0.2, duration: 0.4 }}
-            className="text-4xl font-black text-white uppercase tracking-[8px] mb-1"
-          >
-            FX JOURNAL
-          </motion.h1>
           <motion.div 
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: "100%", opacity: 1 }}
-            transition={{ delay: 0.4, duration: 0.6 }}
+            transition={{ delay: 0.1, duration: 0.6 }}
             className="h-px bg-gradient-to-r from-transparent via-[#00e5cf]/50 to-transparent w-full"
           />
           <motion.p 

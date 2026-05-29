@@ -1,16 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   BarChart3,
-  BookOpen,
-  CheckSquare,
   ClipboardList,
-  Database,
   LineChart as LineChartIcon,
   Loader2,
-  Plus,
-  Ruler,
   ShieldCheck,
   Target,
   TrendingUp,
@@ -33,7 +28,7 @@ import BacktestSessionList from './BacktestSessionList';
 import BacktestSessionWorkspace from './BacktestSessionWorkspace';
 import CandleImport from './CandleImport';
 
-type BacktestPage = 'dashboard' | 'sessions' | 'data' | 'strategies' | 'checklists' | 'journal' | 'analytics';
+type BacktestPage = 'dashboard' | 'sessions' | 'analytics';
 
 class WorkspaceErrorBoundary extends React.Component<
   { children: React.ReactNode; onBack: () => void },
@@ -78,11 +73,7 @@ class WorkspaceErrorBoundary extends React.Component<
 const pageItems = [
   { id: 'dashboard', label: 'Overview', icon: Activity },
   { id: 'sessions', label: 'Sessions', icon: ClipboardList },
-  { id: 'data', label: 'Data', icon: Database },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'journal', label: 'Journal', icon: BookOpen },
-  { id: 'strategies', label: 'Rules', icon: Ruler },
-  { id: 'checklists', label: 'Checklist', icon: CheckSquare },
 ] as const;
 
 const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -102,10 +93,14 @@ export default function BacktestingView({ user }: { user: any }) {
   const [loadingStats, setLoadingStats] = useState(true);
   const [trades, setTrades] = useState<any[]>([]);
   const [sessionsCount, setSessionsCount] = useState(0);
+  const lastUserId = useRef<string | null>(null);
 
   useEffect(() => {
     const fetchStats = async () => {
-      if (!user?.id) return;
+      if (!user?.id) {
+        setLoadingStats(false);
+        return;
+      }
       setLoadingStats(true);
       try {
         const [{ data: tradeRows }, { count }] = await Promise.all([
@@ -120,8 +115,16 @@ export default function BacktestingView({ user }: { user: any }) {
         setLoadingStats(false);
       }
     };
+
+    if (!user?.id) {
+      setLoadingStats(false);
+      return;
+    }
+
+    if (lastUserId.current === user.id) return;
+    lastUserId.current = user.id;
     fetchStats();
-  }, [user]);
+  }, [user?.id]);
 
   const stats = useMemo(() => {
     const closed = trades.filter(t => String(t.status || '').toLowerCase() === 'closed' || t.exit_time);
@@ -225,11 +228,7 @@ export default function BacktestingView({ user }: { user: any }) {
           >
             {page === 'dashboard' && <ReplayDashboard loading={loadingStats} stats={stats} sessionsCount={sessionsCount} onOpenSessions={() => setPage('sessions')} />}
             {page === 'sessions' && <BacktestSessionList user={user} onSelectSession={setActiveSessionId} />}
-            {page === 'data' && <CandleImport user={user} />}
             {page === 'analytics' && <ReplayAnalytics stats={stats} />}
-            {page === 'journal' && <ReplayJournal trades={trades} />}
-            {page === 'strategies' && <ReplayStrategies />}
-            {page === 'checklists' && <ReplayChecklists />}
           </motion.div>
         </AnimatePresence>
       </div>
@@ -239,87 +238,119 @@ export default function BacktestingView({ user }: { user: any }) {
 
 function ReplayDashboard({ loading, stats, sessionsCount, onOpenSessions }: { loading: boolean; stats: any; sessionsCount: number; onOpenSessions: () => void }) {
   if (loading) {
-    return <div className="p-12 flex items-center gap-3 text-zinc-400"><Loader2 className="w-5 h-5 animate-spin" /> Loading backtest stats...</div>;
+    return (
+      <div className="p-12 flex flex-col items-center gap-4 rounded-3xl border border-white/10 bg-[#020203]/80 text-zinc-400">
+        <Loader2 className="w-6 h-6 animate-spin" />
+        <div className="text-sm font-semibold uppercase tracking-[0.35em] text-zinc-500">Loading your backtest overview</div>
+        <p className="max-w-md text-center text-sm text-zinc-500">Fetching session summaries and trade results. This should only happen once while the overview initializes.</p>
+      </div>
+    );
   }
 
-  const trustCards = [
-    { label: 'REPLAY SESSIONS', value: String(sessionsCount), tone: 'white', sub: 'saved workspaces' },
-    { label: 'TRADES EXECUTED', value: String(stats.totalTrades || 0), tone: 'white', sub: `${stats.buyPct}% buy / ${stats.sellPct}% sell` },
-    { label: 'WIN RATE', value: percent(stats.winRate), tone: 'green', sub: 'closed trades only' },
-    { label: 'NET RESULT', value: formatCurrency(stats.totalPnl), tone: stats.totalPnl >= 0 ? 'green' : 'red', sub: `profit factor ${stats.profitFactor.toFixed(2)}` },
+  const overviewCards = [
+    { label: 'Replay sessions', value: String(sessionsCount), tone: 'white', sub: 'Saved workspace history' },
+    { label: 'Trades executed', value: String(stats.totalTrades || 0), tone: 'white', sub: `${stats.buyPct}% buy / ${stats.sellPct}% sell` },
+    { label: 'Win rate', value: percent(stats.winRate), tone: 'green', sub: 'Closed trades only' },
+    { label: 'Net result', value: formatCurrency(stats.totalPnl), tone: stats.totalPnl >= 0 ? 'green' : 'red', sub: `Profit factor ${stats.profitFactor.toFixed(2)}` },
   ];
+
+  const hasTradeData = stats.totalTrades > 0;
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {trustCards.map(card => <MetricCard key={card.label} {...card} />)}
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {overviewCards.map(card => <MetricCard key={card.label} {...card} />)}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.35fr_0.65fr]">
+      <div className="grid gap-6 xl:grid-cols-[1.6fr_0.9fr]">
         <ChartCard title="Equity Direction" action={<LineChartIcon className="h-4 w-4 text-zinc-500" />}>
-          <ResponsiveContainer width="100%" height={320}>
-            <AreaChart data={stats.monthly}>
-              <defs>
-                <linearGradient id="equityFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f4f4f5" stopOpacity={0.25} />
-                  <stop offset="100%" stopColor="#f4f4f5" stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid stroke="rgba(255,255,255,.08)" vertical={false} />
-              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
-              <YAxis stroke="#71717a" fontSize={11} />
-              <Tooltip contentStyle={{ background: '#09090b', border: '1px solid rgba(255,255,255,.14)', borderRadius: 8 }} />
-              <Area dataKey="equity" stroke="#f4f4f5" fill="url(#equityFill)" strokeWidth={2} />
-            </AreaChart>
-          </ResponsiveContainer>
+          {hasTradeData ? (
+            <ResponsiveContainer width="100%" height={320}>
+              <AreaChart data={stats.monthly}>
+                <defs>
+                  <linearGradient id="equityFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#f4f4f5" stopOpacity={0.25} />
+                    <stop offset="100%" stopColor="#f4f4f5" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="rgba(255,255,255,.08)" vertical={false} />
+                <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
+                <YAxis stroke="#71717a" fontSize={11} />
+                <Tooltip contentStyle={{ background: '#09090b', border: '1px solid rgba(255,255,255,.14)', borderRadius: 8 }} />
+                <Area dataKey="equity" stroke="#f4f4f5" fill="url(#equityFill)" strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="grid h-[320px] place-items-center rounded-xl border border-dashed border-white/10 bg-black/30 text-center text-sm text-zinc-500">
+              No trade history yet. Run a replay session to populate the equity curve.
+            </div>
+          )}
         </ChartCard>
 
-        <div className="rounded-lg border border-white/10 bg-[#0a0b0d] p-6">
+        <div className="rounded-3xl border border-white/10 bg-[#0a0b0d] p-6 shadow-[0_20px_80px_rgba(0,0,0,0.18)]">
           <div className="flex items-center gap-3">
             <ShieldCheck className="h-5 w-5 text-[#38bdf8]" />
-            <h3 className="text-sm font-black uppercase tracking-[0.2em]">Trust Score</h3>
+            <div>
+              <div className="text-sm font-black uppercase tracking-[0.2em] text-zinc-400">Backtest Confidence</div>
+              <div className="mt-2 text-xs text-zinc-500">A simple indicator built from win rate, profit factor, and session consistency.</div>
+            </div>
           </div>
-          <div className="mt-6 text-5xl font-black">{Math.min(100, Math.round((stats.winRate || 0) + (stats.profitFactor || 0) * 8))}</div>
-          <p className="mt-3 text-sm font-semibold leading-relaxed text-zinc-500">
-            Built from win rate, profit factor, and journal sample size. Use it as a discipline meter, not a performance promise.
-          </p>
-          <button onClick={onOpenSessions} className="mt-6 w-full rounded-md bg-white py-3 text-[11px] font-black uppercase tracking-[0.22em] text-black">
-            Open Replay Workspace
+          <div className="mt-8 flex items-end justify-between gap-4">
+            <div>
+              <div className="text-6xl font-black text-white">{Math.min(100, Math.round((stats.winRate || 0) + (stats.profitFactor || 0) * 8))}</div>
+              <div className="mt-2 text-sm uppercase tracking-[0.22em] text-zinc-500">Trust score</div>
+            </div>
+            <div className="rounded-3xl bg-white/5 px-4 py-3 text-xs uppercase tracking-[0.28em] text-white">{hasTradeData ? 'Ready to review' : 'Start a session'}</div>
+          </div>
+
+          <div className="mt-7 space-y-3 text-sm text-zinc-400">
+            <div>Win rate helps you know if your entries are consistently correct.</div>
+            <div>Profit factor shows how much the winners cover the losers.</div>
+            <div>Replay sessions preserve your workflow so you can improve steadily.</div>
+          </div>
+
+          <button onClick={onOpenSessions} className="mt-7 w-full rounded-2xl bg-white py-3 text-sm font-black uppercase tracking-[0.22em] text-black transition hover:bg-zinc-100">
+            Open replay workspace
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <ChartCard title="Trades By Symbol">
-          <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={stats.bySymbol.length ? stats.bySymbol : [{ name: 'No Data', value: 0 }]}>
-              <CartesianGrid stroke="rgba(255,255,255,.08)" vertical={false} />
-              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
-              <YAxis stroke="#71717a" fontSize={11} />
-              <Tooltip contentStyle={{ background: '#09090b', border: '1px solid rgba(255,255,255,.14)', borderRadius: 8 }} />
-              <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-                {(stats.bySymbol.length ? stats.bySymbol : [{ name: 'No Data' }]).map((_: any, i: number) => (
-                  <Cell key={i} fill={['#f4f4f5', '#38bdf8', '#10b981', '#a1a1aa'][i % 4]} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title="Execution Focus">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[
-              ['Plan', 'Bias, levels, risk before entry'],
-              ['Execute', 'One setup at a time'],
-              ['Review', 'Screenshot and note the lesson'],
-            ].map(([title, body]) => (
-              <div key={title} className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
-                <div className="text-sm font-black uppercase tracking-[0.16em] text-white">{title}</div>
-                <p className="mt-3 text-xs font-semibold leading-relaxed text-zinc-500">{body}</p>
-              </div>
-            ))}
-          </div>
-        </ChartCard>
-      </div>
+      {hasTradeData ? (
+        <div className="grid gap-6 xl:grid-cols-2">
+          <ChartCard title="Trades By Symbol">
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={stats.bySymbol.length ? stats.bySymbol : [{ name: 'No Data', value: 0 }]}>
+                <CartesianGrid stroke="rgba(255,255,255,.08)" vertical={false} />
+                <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
+                <YAxis stroke="#71717a" fontSize={11} />
+                <Tooltip contentStyle={{ background: '#09090b', border: '1px solid rgba(255,255,255,.14)', borderRadius: 8 }} />
+                <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                  {(stats.bySymbol.length ? stats.bySymbol : [{ name: 'No Data' }]).map((_: any, i: number) => (
+                    <Cell key={i} fill={['#f4f4f5', '#38bdf8', '#10b981', '#a1a1aa'][i % 4]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </ChartCard>
+
+          <ChartCard title="Execution Focus">
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                ['Plan', 'Bias, levels, risk before entry'],
+                ['Execute', 'One setup at a time'],
+                ['Review', 'Screenshot and note the lesson'],
+              ].map(([title, body]) => (
+                <div key={title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                  <div className="text-sm font-black uppercase tracking-[0.16em] text-white">{title}</div>
+                  <p className="mt-3 text-xs font-semibold leading-relaxed text-zinc-500">{body}</p>
+                </div>
+              ))}
+            </div>
+          </ChartCard>
+        </div>
+      ) : (
+        <EmptyState title="No backtest results yet" body="Run a replay session from the Sessions tab to populate the overview with live performance metrics." />
+      )}
     </div>
   );
 }
@@ -351,67 +382,6 @@ function ReplayAnalytics({ stats }: { stats: any }) {
   );
 }
 
-function ReplayJournal({ trades }: { trades: any[] }) {
-  const rows = trades.slice(0, 6);
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      {rows.length ? rows.map((t, i) => (
-        <div key={t.id || i} className="rounded-lg border border-white/10 bg-[#0a0b0d] p-5">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-black">{t.symbol || 'PAIR'}</div>
-            <div className={cn('text-xs font-black', Number(t.pnl || 0) >= 0 ? 'text-[#10b981]' : 'text-red-300')}>{formatCurrency(Number(t.pnl || 0))}</div>
-          </div>
-          <div className="mt-4 h-24 rounded-md border border-white/10 bg-[#050505] flex items-center justify-center text-[10px] font-black uppercase tracking-widest text-zinc-600">
-            Trade screenshot
-          </div>
-          <p className="mt-4 text-xs font-semibold leading-relaxed text-zinc-500">Entry {Number(t.entry_price || 0).toFixed(5)}. Add review notes after replay to improve pattern memory.</p>
-        </div>
-      )) : (
-        <EmptyState title="No Replay Journal Yet" body="Close a backtest trade and use the journal panel to capture the lesson." />
-      )}
-    </div>
-  );
-}
-
-function ReplayStrategies() {
-  return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-      {['Silver Bullet', 'ICT', 'London Open Model'].map(name => (
-        <div key={name} className="rounded-lg border border-white/10 bg-[#0a0b0d] p-6">
-          <div className="flex items-center gap-3">
-            <Target className="h-5 w-5 text-white" />
-            <div className="text-base font-black uppercase tracking-widest">{name}</div>
-          </div>
-          <div className="mt-5 space-y-3">
-            {['Bias confirmed', 'Liquidity swept', 'Entry trigger printed', 'Risk below limit'].map(item => (
-              <label key={item} className="flex items-center gap-3 text-sm font-semibold text-zinc-400">
-                <input type="checkbox" className="accent-white" />
-                {item}
-              </label>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ReplayChecklists() {
-  return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {['Session Bias', 'Entry Trigger', 'Risk Rules', 'Post Trade'].map(title => (
-        <div key={title} className="rounded-lg border border-white/10 bg-[#0a0b0d] p-5">
-          <div className="text-sm font-black uppercase tracking-widest text-white">{title}</div>
-          <div className="mt-4 space-y-2 text-xs font-semibold text-zinc-500">
-            <div>[ ] Mark higher timeframe level</div>
-            <div>[ ] Confirm timing window</div>
-            <div>[ ] Screenshot before entry</div>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function MetricCard({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
   return (
