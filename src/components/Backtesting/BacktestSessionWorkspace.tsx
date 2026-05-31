@@ -5,7 +5,8 @@ import {
   Minus, Slash, Square, Trash2, RefreshCw, AlertTriangle, FastForward, Rewind,
   ChevronLast, ChevronFirst, Trash, Info, CheckCircle2, MoreVertical, Edit2,
   ArrowUpCircle, ArrowDownCircle, Move, ChevronDown, Type, ArrowUpRight, ArrowRight,
-  GripVertical, Magnet, Layers, Plus, Search, Circle, Crosshair, BarChart2
+  GripVertical, Magnet, Layers, Plus, Search, Circle, Crosshair, BarChart2,
+  SquareTerminal, StretchVertical, Shield
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
@@ -69,6 +70,8 @@ interface SessionStats {
   maxDrawdown: number;
   profitFactor: number;
   avgR: number;
+  avgRR: number;
+  expectancy: number;
 }
 
 const TF_MINUTES: Record<string, number> = {
@@ -297,6 +300,11 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
   useEffect(() => { allCandlesRef.current = allCandles; }, [allCandles]);
   useEffect(() => { visibleCandlesRef.current = visibleCandles; }, [visibleCandles]);
   const [isSessionSettingsOpen, setIsSessionSettingsOpen] = useState(false);
+  const [isSidebarVisible, setIsSidebarVisible] = useState(true);
+  const [isBottomPanelVisible, setIsBottomPanelVisible] = useState(false);
+  const [isRightPanelVisible, setIsRightPanelVisible] = useState(true);
+  const [activeTabTerminal, setActiveTabTerminal] = useState<'trade' | 'history'>('trade');
+  const [showChartTrades, setShowChartTrades] = useState(true);
   const [sessionIndicatorOptions, setSessionIndicatorOptions] = useState<SessionIndicatorOptions>({
     sessions: DEFAULT_SESSIONS,
     utcOffset: 0,
@@ -371,6 +379,37 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
     return () => window.removeEventListener('fx-timezone-change', updateTimezone);
   }, []);
 
+  // Listen for external requests to apply a Pine script to the active chart
+  useEffect(() => {
+    const handler = (e: any) => {
+      try {
+        const detail = e?.detail;
+        if (!detail || !detail.source || !detail.name) return;
+        const name = detail.name;
+        const source = detail.source as string;
+        const candles = visibleCandlesRef.current.length ? visibleCandlesRef.current : allCandlesRef.current;
+        if (!chartInstance) {
+          setChartError('Chart not initialized yet — try again after chart loads.');
+          return;
+        }
+
+        const id = `pine-${Date.now()}`;
+        const result = createCustomIndicator(chartInstance, candles, name, source);
+        if (result) {
+          indicatorResultsRef.current.set(id, result);
+          setCustomIndicators(prev => [...prev, { id, name, access: 'imported', source, enabled: true }]);
+          setActiveIndicatorNames(prev => new Set(prev).add(name));
+        }
+      } catch (err) {
+        console.error('Failed applying pine indicator', err);
+        setChartError(String(err));
+      }
+    };
+
+    window.addEventListener('apply-pine-indicator', handler as any);
+    return () => window.removeEventListener('apply-pine-indicator', handler as any);
+  }, [chartInstance]);
+
   const [isSyncingData, setIsSyncingData] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
@@ -419,6 +458,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         else if (isIndicatorPanelOpen) setIsIndicatorPanelOpen(false);
         else if (isSessionSettingsOpen) setIsSessionSettingsOpen(false);
         setSelectedDrawingId(null);
+        setActiveDrawingTool(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -570,7 +610,7 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         equity: session?.starting_balance || 0,
         totalTrades: 0, winCount: 0, lossCount: 0, winRate: 0,
         avgWin: 0, avgLoss: 0, bestTrade: 0, worstTrade: 0,
-        maxDrawdown: 0, profitFactor: 0, avgR: 0
+        maxDrawdown: 0, profitFactor: 0, avgR: 0, avgRR: 0, expectancy: 0
       };
     }
 
@@ -618,6 +658,9 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       return acc + getOpenTradePnl(t, Number(currentCandle?.close || 0));
     }, 0);
 
+    const avgRR = avgLoss !== 0 ? avgWin / avgLoss : 0;
+    const expectancy = (totalTrades > 0) ? (totalWins - totalLosses) / totalTrades : 0;
+
     return {
       balance,
       equity: balance + openPnL,
@@ -631,7 +674,9 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       worstTrade,
       maxDrawdown: maxDD,
       profitFactor,
-      avgR
+      avgR,
+      avgRR,
+      expectancy
     };
   }, [trades, balance, loading, session, currentCandle, getOpenTradePnl]);
 
@@ -1330,6 +1375,37 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
     }
   }, [user?.id, chartSeries, stats, isTradeClosed]);
 
+  // Trading keyboard shortcuts (B=Buy, S=Sell, O=Order Terminal, T=Toggle Terminal, Space=Play, →=Step)
+  useEffect(() => {
+    const handleTradingKeys = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement)?.isContentEditable;
+      if (isTyping) return;
+      const price = Number(visibleCandlesRef.current[visibleCandlesRef.current.length - 1]?.close || 0);
+      if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        executeTrade({ direction: 'BUY', type: 'MARKET', lotSize: quickLotSize, riskPercent: 1, entryPrice: price, stopLoss: null, takeProfit: null });
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        executeTrade({ direction: 'SELL', type: 'MARKET', lotSize: quickLotSize, riskPercent: 1, entryPrice: price, stopLoss: null, takeProfit: null });
+      } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        setIsOrderPanelOpen(prev => !prev);
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        setIsRightPanelVisible(prev => !prev);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        setIsPlaying(prev => !prev);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNextCandle();
+      }
+    };
+    window.addEventListener('keydown', handleTradingKeys);
+    return () => window.removeEventListener('keydown', handleTradingKeys);
+  }, [executeTrade, quickLotSize, handleNextCandle]);
+
   const handleChartPointClick = async (point: { time: any; price: number; direction?: 'BUY' | 'SELL' }) => {
     if (!session) return;
 
@@ -1445,6 +1521,44 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
       setActiveDrawingTool(null);
     } catch (err) { console.error(err); }
   };
+
+  const handleAddDrawing = useCallback(async (drawing: any) => {
+    if (!session || !user) return;
+    const tempId = `temp-${Date.now()}`;
+    const tempDrawing = {
+      id: tempId,
+      session_id: session.id,
+      user_id: user.id,
+      type: drawing.type,
+      points: drawing.points,
+      style: { ...drawing.style, lineWidth: drawing.style?.lineWidth ?? 1 },
+      text: drawing.text,
+    };
+    setDrawings(prev => [...prev, tempDrawing]);
+
+    try {
+      const saved = await backtestSessionService.saveDrawing({
+        session_id: session.id,
+        user_id: user.id,
+        type: drawing.type,
+        points: drawing.points,
+        style: tempDrawing.style,
+        text: drawing.text,
+      });
+
+      setDrawings(prev => prev.map(d => d.id === tempId ? ({
+        id: saved.id,
+        type: saved.type,
+        points: saved.points,
+        style: saved.style,
+        text: saved.text,
+      }) : d));
+      setActiveDrawingTool(null);
+    } catch (err) {
+      console.error('Failed to save drawing:', err);
+      setDrawings(prev => prev.filter(d => d.id !== tempId));
+    }
+  }, [session, user]);
 
   const handleDeleteDrawing = async (id: string) => {
     try {
@@ -1750,6 +1864,49 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         </div>
 
         <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 mr-4">
+            <button
+              onClick={() => setIsSidebarVisible(!isSidebarVisible)}
+              className={cn(
+                "w-8 h-8 rounded-lg flex items-center justify-center transition-all",
+                isSidebarVisible ? "bg-white/10 text-white" : "bg-white/5 text-zinc-500 hover:bg-white/10 hover:text-white"
+              )}
+              title="Toggle Sidebar"
+            >
+              <Layout className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setIsBottomPanelVisible(!isBottomPanelVisible)}
+              className={cn(
+                "w-8 h-8 rounded-lg flex items-center justify-center transition-all",
+                isBottomPanelVisible ? "bg-white/10 text-white" : "bg-white/5 text-zinc-500 hover:bg-white/10 hover:text-white"
+              )}
+              title="Toggle Bottom Panel"
+            >
+              <StretchVertical className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setIsRightPanelVisible(!isRightPanelVisible)}
+              className={cn(
+                "w-8 h-8 rounded-lg flex items-center justify-center transition-all",
+                isRightPanelVisible ? "bg-white/10 text-white" : "bg-white/5 text-zinc-500 hover:bg-white/10 hover:text-white"
+              )}
+              title="Toggle Terminal"
+            >
+              <SquareTerminal className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setShowChartTrades(!showChartTrades)}
+              className={cn(
+                "w-8 h-8 rounded-lg flex items-center justify-center transition-all",
+                showChartTrades ? "bg-white/10 text-white text-emerald-400" : "bg-white/5 text-zinc-500 hover:bg-white/10 hover:text-white"
+              )}
+              title="Toggle Chart Trades"
+            >
+              <TrendingUp className="w-4 h-4" />
+            </button>
+          </div>
+
           <div className="flex items-center gap-4 bg-white/[0.03] px-4 py-2 rounded-xl border border-white/5 mr-2">
             <Calendar className="w-3.5 h-3.5 text-zinc-500" />
             <span className="text-[10px] font-black text-zinc-300 uppercase tracking-[0.1em] tabular-nums whitespace-nowrap">
@@ -1775,10 +1932,11 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Professional Sidebar Toolbar */}
-        <aside className="w-[60px] shrink-0 bg-[#0a0b0d] border-r border-white/5 flex flex-col items-center py-6 gap-3 relative z-50">
-          <div className="mb-4 text-zinc-700">
-            <GripVertical className="w-4 h-4" />
-          </div>
+        {isSidebarVisible && (
+          <aside className="w-[60px] shrink-0 bg-[#0a0b0d] border-r border-white/5 flex flex-col items-center py-6 gap-3 relative z-50">
+            <div className="mb-4 text-zinc-700">
+              <GripVertical className="w-4 h-4" />
+            </div>
           {[
             { id: null, icon: MousePointer2, label: 'Cursor', group: 'basic' },
             { id: 'Trend Line', icon: Slash, label: 'Trendline', group: 'draw' },
@@ -1852,20 +2010,19 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
             <RotateCcw className="w-4 h-4" />
           </button>
 
-          <button
-            onClick={async () => {
-              if (confirm('Remove all drawings?')) {
+            <button
+              onClick={async () => {
                 for (const d of drawings) {
                   await backtestSessionService.deleteDrawing(d.id);
                 }
                 setDrawings([]);
-              }
-            }}
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-zinc-500 hover:bg-white/[0.04] hover:text-red-500 transition-all mb-2"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </aside>
+              }}
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-zinc-500 hover:bg-white/[0.04] hover:text-red-500 transition-all mb-2"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </aside>
+        )}
 
         {/* Main Chart Area */}
         <div className="flex-1 flex flex-col min-w-0 bg-[#050505] relative">
@@ -1901,10 +2058,12 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
               onChartError={setChartError}
               selectedDrawingId={selectedDrawingId}
               onSelectDrawing={(id, pos) => { setSelectedDrawingId(id); setDrawingEditPosition(pos); }}
+              onAddDrawing={handleAddDrawing}
+              onDeleteDrawing={handleDeleteDrawing}
               onUpdateDrawingPoints={(id, points) => handleUpdateDrawing(id, { points })}
               onUpdateDrawing={(id, updates) => handleUpdateDrawing(id, updates)}
               activeTrades={trades.filter(isTradeOpen)}
-              closedTrades={trades.filter(t => !isTradeOpen(t))}
+              closedTrades={showChartTrades ? trades.filter(t => !isTradeOpen(t)) : []}
               onCloseTrade={(id) => closeTrade(id, currentCandle?.close || 0, 'MANUAL')}
               onPartialCloseTrade={(id, qty) => partialCloseTrade(id, qty, currentCandle?.close || 0)}
               onUpdateTrade={(tradeId, updates) => updateTrade(tradeId, updates)}
@@ -1999,7 +2158,8 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
           </div>
 
           {/* Redesigned Bottom Stats & Trading Bar */}
-          <footer className="h-[210px] shrink-0 border-t border-white/5 bg-[#0a0b0d] flex flex-col">
+          {isBottomPanelVisible && (
+            <footer className="h-[210px] shrink-0 border-t border-white/5 bg-[#0a0b0d] flex flex-col">
             <div className="h-11 flex items-center justify-between border-b border-white/5 px-6">
               <div className="flex items-center gap-1.5">
                 {(['trades', 'pine', 'analytics'] as const).map(tab => (
@@ -2183,209 +2343,179 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
               )}
 
               {bottomPanel === 'analytics' && (
-                <div className="flex-1 flex flex-col gap-6 p-6">
-                  <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div>
-                        <div className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Backtest Performance</div>
-                        <h3 className="text-2xl font-black tracking-tight text-white">Analytics Dashboard</h3>
+                <div className="flex-1 flex flex-col gap-8 p-10 overflow-y-auto custom-scrollbar">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    <div className="rounded-[40px] border border-white/10 bg-gradient-to-br from-white/[0.03] to-transparent p-10 relative overflow-hidden group">
+                      <div className="absolute top-0 right-0 w-64 h-64 bg-accent/5 blur-[100px] -mr-32 -mt-32 transition-all group-hover:bg-accent/10" />
+                      <div className="relative z-10">
+                        <div className="text-[10px] font-black uppercase tracking-[0.4em] text-zinc-500 mb-2">Portfolio Overview</div>
+                        <h3 className="text-4xl font-black text-white tabular-nums tracking-tighter">
+                          {formatCurrency(stats.equity)}
+                        </h3>
+                        <div className="mt-6 flex items-center gap-6">
+                           <div className="px-5 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
+                             <div className="text-[8px] font-black uppercase text-emerald-500/60 mb-0.5">Win Rate</div>
+                             <div className="text-lg font-black text-emerald-400 tabular-nums">{stats.winRate.toFixed(1)}%</div>
+                           </div>
+                           <div className="px-5 py-2.5 rounded-2xl bg-sky-500/10 border border-sky-500/20">
+                             <div className="text-[8px] font-black uppercase text-sky-500/60 mb-0.5">Ratio</div>
+                             <div className="text-lg font-black text-sky-400 tabular-nums">1:{stats.avgRR?.toFixed(2) || '0.00'}</div>
+                           </div>
+                        </div>
                       </div>
-                      <div className="text-sm text-zinc-400">Review equity, risk, and outcome metrics for the current replay.</div>
                     </div>
-                    <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+
+                    <div className="grid grid-cols-2 gap-6">
                       {[
-                        { label: 'Equity', value: formatCurrency(stats.equity), color: 'text-white' },
-                        { label: 'Win Rate', value: `${stats.winRate.toFixed(1)}%`, color: 'text-emerald-400' },
-                        { label: 'Profit Factor', value: stats.profitFactor.toFixed(2), color: 'text-sky-400' },
-                        { label: 'Total Trades', value: String(stats.totalTrades), color: 'text-zinc-300' },
-                        { label: 'Max Drawdown', value: `${stats.maxDrawdown.toFixed(1)}%`, color: 'text-red-400' },
+                        { label: 'Total Profit', value: formatCurrency(stats.equity - (session.starting_balance || 0)), color: 'text-emerald-500', bg: 'bg-emerald-500/5' },
+                        { label: 'Profit Factor', value: stats.profitFactor.toFixed(2), color: 'text-sky-400', bg: 'bg-sky-500/5' },
+                        { label: 'Max Drawdown', value: `${stats.maxDrawdown.toFixed(2)}%`, color: 'text-red-400', bg: 'bg-red-500/5' },
+                        { label: 'Expectancy', value: formatCurrency(stats.expectancy || 0), color: 'text-white', bg: 'bg-white/5' },
                       ].map((item) => (
-                        <div key={item.label} className="rounded-3xl border border-white/5 bg-[#020202] p-5 flex flex-col gap-3">
-                          <div className="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-500">{item.label}</div>
-                          <div className={cn('text-lg font-black tabular-nums', item.color)}>{item.value}</div>
+                        <div key={item.label} className={cn("rounded-3xl border border-white/5 p-6 flex flex-col justify-between transition-all hover:bg-white/[0.02]", item.bg)}>
+                          <div className="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-600">{item.label}</div>
+                          <div className={cn('text-xl font-black tabular-nums mt-3', item.color)}>{item.value}</div>
                         </div>
                       ))}
                     </div>
                   </div>
 
-                  <div className="grid gap-4 xl:grid-cols-2">
-                    <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <div className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Performance Summary</div>
-                          <h4 className="text-base font-black text-white">Outcome by trade type</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div className="rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+                        <div className="text-[9px] font-black uppercase tracking-widest text-zinc-600 mb-4">Trading Efficiency</div>
+                        <div className="space-y-4">
+                           <div className="flex justify-between items-end">
+                              <span className="text-[10px] text-zinc-400">Avg Winner</span>
+                              <span className="text-xs font-black text-emerald-400">{formatCurrency(stats.avgWin)}</span>
+                           </div>
+                           <div className="flex justify-between items-end">
+                              <span className="text-[10px] text-zinc-400">Avg Loser</span>
+                              <span className="text-xs font-black text-red-400">{formatCurrency(stats.avgLoss)}</span>
+                           </div>
+                           <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden mt-2">
+                             <div className="h-full bg-accent" style={{ width: `${(stats.winRate)}%` }} />
+                           </div>
                         </div>
-                        <div className="text-sm text-zinc-400">Fast review of core replay metrics</div>
-                      </div>
-                      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
-                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Avg Win</div>
-                          <div className="mt-2 text-xl font-black text-emerald-400">{formatCurrency(stats.avgWin)}</div>
-                        </div>
-                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
-                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Avg Loss</div>
-                          <div className="mt-2 text-xl font-black text-red-400">{formatCurrency(stats.avgLoss)}</div>
-                        </div>
-                      </div>
-                      <div className="mt-5 space-y-3 text-[10px] text-zinc-400">
-                        <div>Best trade: {formatCurrency(stats.bestTrade)}</div>
-                        <div>Worst trade: {formatCurrency(stats.worstTrade)}</div>
-                        <div>Open risk is managed with the current session risk percentage.</div>
-                      </div>
                     </div>
-                    <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <div className="text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500">Rule Check</div>
-                          <h4 className="text-base font-black text-white">Prop Firm Status</h4>
+                    <div className="rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+                        <div className="text-[9px] font-black uppercase tracking-widest text-zinc-600 mb-4">Volume Metrics</div>
+                        <div className="flex items-center justify-between">
+                           <div className="flex flex-col">
+                              <span className="text-[8px] text-zinc-500 font-bold uppercase mb-1">Total Trades</span>
+                              <span className="text-2xl font-black text-white">{stats.totalTrades}</span>
+                           </div>
+                           <div className="w-px h-10 bg-white/5 mx-4" />
+                           <div className="flex flex-col">
+                              <span className="text-[8px] text-zinc-500 font-bold uppercase mb-1">Lot Sum</span>
+                              <span className="text-2xl font-black text-white">{(trades.reduce((acc, t) => acc + Number(t.quantity || 0), 0)).toFixed(2)}</span>
+                           </div>
                         </div>
-                        <span className={cn(
-                          'rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em]',
-                          isPropFirmSession ? 'bg-accent/15 text-accent' : 'bg-white/5 text-zinc-400'
-                        )}
-                      >
-                        {isPropFirmSession ? 'Active' : 'Standard'}
-                      </span>
-                      </div>
-                      <div className="mt-5 grid gap-3">
-                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
-                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Daily loss used</div>
-                          <div className="mt-2 text-xl font-black text-white">{propFirmDailyLossPct.toFixed(1)}%</div>
+                    </div>
+                    <div className="rounded-3xl border border-white/5 bg-white/[0.02] p-6 relative overflow-hidden">
+                        <div className="text-[9px] font-black uppercase tracking-widest text-zinc-600 mb-4">Risk Profile</div>
+                        <div className="space-y-2">
+                           <div className="text-[10px] text-zinc-400 flex items-center justify-between font-bold">
+                              <span>Slippage Impact</span>
+                              <span className="text-white">Minimal</span>
+                           </div>
+                           <div className="text-[10px] text-zinc-400 flex items-center justify-between font-bold">
+                              <span>Execution Speed</span>
+                              <span className="text-white">Instant</span>
+                           </div>
                         </div>
-                        <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
-                          <div className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Allowed max drawdown</div>
-                          <div className="mt-2 text-xl font-black text-white">{propFirmConfig?.maxDrawdownPct ?? '—'}%</div>
-                        </div>
-                      </div>
-                      {isPropFirmSession && (
-                        <div className="mt-5 rounded-2xl bg-accent/5 border border-accent/15 p-4 text-[10px] text-zinc-300">
-                          This Prop Firm session enforces daily loss and drawdown budgets while trading.
-                        </div>
-                      )}
+                        <div className="absolute -bottom-8 -right-8 w-16 h-16 bg-blue-500/10 blur-2xl" />
                     </div>
                   </div>
                 </div>
               )}
             </div>
           </footer>
-
-          {/* Removed old overlay location */}
-        </div>
+        )}
+      </div>
 
         {/* Right Session Feed / Side-panel */}
-        <aside className="w-[340px] shrink-0 bg-[#0a0b0d] border-l border-white/5 flex flex-col p-6 space-y-6 overflow-y-auto custom-scrollbar">
-          <SessionTradingPanel balance={balance} currentPrice={currentCandle?.close || 0} symbol={session.symbol} onExecute={executeTrade} riskPerTradePct={session.risk_per_trade_pct} />
-
-          {isPropFirmSession && (
-            <div className="rounded-3xl border border-accent/20 bg-white/5 p-4 space-y-3 text-sm text-white">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[10px] font-black uppercase tracking-[0.25em] text-accent">Prop Firm Rules</div>
-                  <p className="text-[11px] text-zinc-300">Keep trades inside funded account risk limits.</p>
-                </div>
-                <span className="rounded-full bg-accent/20 px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em] text-accent">Active</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-400">
-                <div className="rounded-2xl bg-black/20 p-3">
-                  <div className="text-[9px] text-zinc-500">Max DD</div>
-                  <div className="mt-2 text-white">{propFirmConfig?.maxDrawdownPct ?? 0}%</div>
-                </div>
-                <div className="rounded-2xl bg-black/20 p-3">
-                  <div className="text-[9px] text-zinc-500">Daily Loss</div>
-                  <div className="mt-2 text-white">{propFirmConfig?.maxDailyLossPct ?? 0}%</div>
-                </div>
-                <div className="rounded-2xl bg-black/20 p-3">
-                  <div className="text-[9px] text-zinc-500">Min Days</div>
-                  <div className="mt-2 text-white">{propFirmConfig?.minTradingDays ?? 0}</div>
-                </div>
-                <div className="rounded-2xl bg-black/20 p-3">
-                  <div className="text-[9px] text-zinc-500">Max Trades</div>
-                  <div className="mt-2 text-white">{propFirmConfig?.maxTradesPerDay ?? 0}</div>
-                </div>
-              </div>
-              <div className="rounded-2xl bg-black/10 p-3 text-[10px] text-zinc-300">
-                Daily loss used for session rules is calculated from exits today against your starting capital.
-              </div>
-            </div>
-          )}
-
-          <div className="flex-1 flex flex-col gap-5 overflow-hidden">
-            <div className="flex bg-white/[0.03] p-1 rounded-xl border border-white/5">
-              <button
-                onClick={() => setActiveTab('open')}
-                className={cn(
-                  "flex-1 py-2 text-[9px] font-black uppercase tracking-[0.2em] transition-all rounded-lg",
-                  activeTab === 'open' ? "bg-white text-black shadow-lg" : "text-zinc-500 hover:text-zinc-300"
-                )}
-              >
-                OPEN
-              </button>
-              <button
-                onClick={() => setActiveTab('closed')}
-                className={cn(
-                  "flex-1 py-2 text-[9px] font-black uppercase tracking-[0.2em] transition-all rounded-lg",
-                  activeTab === 'closed' ? "bg-white text-black shadow-lg" : "text-zinc-500 hover:text-zinc-300"
-                )}
-              >
-                HISTORY
-              </button>
+        <aside className={cn(
+          "bg-[#0a0b0d] border-l border-white/5 flex flex-col transition-all duration-300 ease-in-out overflow-hidden relative",
+          isRightPanelVisible ? "w-[340px]" : "w-0 border-l-0"
+        )}>
+          <div className="w-[340px] h-full flex flex-col overflow-hidden">
+            {/* Terminal Tabs */}
+            <div className="flex border-b border-white/5 h-12 shrink-0">
+              {(['trade', 'history'] as const).map(tab => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTabTerminal(tab)}
+                  className={cn(
+                    "flex-1 text-[9px] font-black uppercase tracking-[0.2em] transition-all relative group",
+                    activeTabTerminal === tab ? "text-white" : "text-zinc-600 hover:text-zinc-400"
+                  )}
+                >
+                  {tab}
+                  {activeTabTerminal === tab && (
+                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent" />
+                  )}
+                </button>
+              ))}
             </div>
 
-            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
-              {activeTab === 'open' ? (
-                <div className="space-y-4">
-                  {trades.filter(isTradeOpen).length === 0 ? (
-                    <div className="text-center py-12 text-[9px] font-black uppercase tracking-widest text-zinc-700">No active positions</div>
-                  ) : trades.filter(isTradeOpen).map(t => (
-                    <div key={t.id} className="p-5 bg-white/[0.02] border border-white/5 rounded-2xl flex flex-col gap-4 hover:border-white/10 transition-all group">
-                      <div className="flex justify-between items-center">
-                        <div className="flex items-center gap-3">
-                          <span className={cn(
-                            "px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-widest",
-                            t.side === 'buy' ? "bg-emerald-500/10 text-emerald-500" : "bg-red-500/10 text-red-500"
-                          )}>
-                            {t.side}
-                          </span>
-                          <span className="text-[10px] font-black text-zinc-400 tabular-nums">{Number(t.quantity).toFixed(2)} Lots</span>
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-6">
+              {activeTabTerminal === 'trade' ? (
+                <>
+                  <SessionTradingPanel balance={balance} currentPrice={currentCandle?.close || 0} symbol={session.symbol} onExecute={executeTrade} riskPerTradePct={session.risk_per_trade_pct} />
+                  {isPropFirmSession && (
+                    <div className="rounded-3xl border border-accent/20 bg-white/5 p-4 space-y-3 text-sm text-white">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[10px] font-black uppercase tracking-[0.25em] text-accent">Prop Firm Rules</div>
+                          <p className="text-[11px] text-zinc-300">Keep trades inside funded account risk limits.</p>
                         </div>
-                        <span className={cn("text-xs font-black tabular-nums", getOpenTradePnl(t) >= 0 ? "text-emerald-400" : "text-red-400")}>
-                          {formatCurrency(getOpenTradePnl(t))}
-                        </span>
+                        <Shield className="h-6 w-6 text-accent/50" />
                       </div>
-                      <div className="grid grid-cols-2 gap-4 text-[9px] font-bold">
-                        <div className="flex flex-col gap-1">
-                          <span className="text-zinc-600 uppercase tracking-widest">Entry</span>
-                          <span className="text-zinc-300 tabular-nums">{Number(t.entry_price ?? 0).toFixed(5)}</span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-2xl bg-black/20 p-3">
+                          <div className="text-[9px] text-zinc-500">Max DD</div>
+                          <div className="mt-2 text-white">{propFirmConfig?.maxDrawdownPct ?? 0}%</div>
                         </div>
-                        <div className="flex flex-col gap-1 text-right">
-                          <span className="text-zinc-600 uppercase tracking-widest">Mark</span>
-                          <span className="text-zinc-300 tabular-nums">{(currentCandle?.close || 0).toFixed(5)}</span>
+                        <div className="rounded-2xl bg-black/20 p-3">
+                          <div className="text-[9px] text-zinc-500">Daily Loss</div>
+                          <div className="mt-2 text-white">{propFirmConfig?.maxDailyLossPct ?? 0}%</div>
                         </div>
                       </div>
-                      <button
-                        onClick={() => closeTrade(t.id, currentCandle.close)}
-                        className="w-full py-2.5 bg-red-500/10 text-red-500 rounded-xl text-[9px] font-black uppercase tracking-[0.2em] hover:bg-red-500 hover:text-white transition-all ring-1 ring-red-500/20"
-                      >
-                        FLATTEN POSITION
-                      </button>
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               ) : (
-                <div className="space-y-3">
-                  {trades.filter(isTradeClosed).length === 0 ? (
-                    <div className="text-center py-12 text-[9px] font-black uppercase tracking-widest text-zinc-700">History empty</div>
-                  ) : trades.filter(isTradeClosed).reverse().slice(0, 15).map(t => (
-                    <div key={t.id} className="flex items-center justify-between p-4 bg-white/[0.01] border border-white/5 rounded-xl hover:bg-white/[0.03] transition-all">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[8px] font-black text-zinc-600 uppercase tracking-widest">{new Date(t.entry_time).toLocaleDateString()}</span>
-                        <span className={cn("text-[10px] font-black uppercase", t.side === 'buy' ? "text-emerald-500" : "text-red-500")}>{t.side}</span>
-                      </div>
-                      <span className={cn("text-xs font-black tabular-nums", (t.profit || 0) >= 0 ? "text-emerald-400" : "text-red-400")}>
-                        {formatCurrency(t.profit || 0)}
-                      </span>
+                <div className="space-y-4">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-zinc-500 mb-2">Trade History</div>
+                  {trades.length === 0 ? (
+                    <div className="text-center py-12 text-[9px] font-black uppercase tracking-widest text-zinc-700 border border-dashed border-white/5 rounded-2xl">No recorded activity</div>
+                  ) : (
+                    <div className="space-y-3">
+                      {trades.filter(t => !isTradeOpen(t)).slice().reverse().map(t => (
+                        <div key={t.id} className="p-4 bg-white/[0.02] border border-white/5 rounded-2xl hover:border-white/10 transition-all group">
+                          <div className="flex justify-between items-center mb-3">
+                            <div className="flex flex-col">
+                              <span className={cn("text-[10px] font-black uppercase tracking-widest", t.side === 'buy' ? "text-emerald-400" : "text-red-400")}>{t.side}</span>
+                              <span className="text-[8px] text-zinc-600 tabular-nums">{new Date(t.entry_time).toLocaleTimeString()}</span>
+                            </div>
+                            <span className={cn("text-[11px] font-black tabular-nums", (t.profit || 0) >= 0 ? "text-emerald-400" : "text-red-400")}>
+                              {formatCurrency(t.profit || 0)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-4">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[7px] text-zinc-600 font-bold uppercase tracking-widest">Entry</span>
+                              <span className="text-[9px] text-zinc-400 font-black tabular-nums">{Number(t.entry_price).toFixed(5)}</span>
+                            </div>
+                            <div className="flex flex-col gap-1 text-right">
+                              <span className="text-[7px] text-zinc-600 font-bold uppercase tracking-widest">Exit</span>
+                              <span className="text-[9px] text-zinc-400 font-black tabular-nums">{t.exit_price ? Number(t.exit_price).toFixed(5) : '-'}</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
             </div>
@@ -2558,27 +2688,29 @@ export default function BacktestSessionWorkspace({ user, sessionId, onClose }: B
         </div>
       )}
 
-      <IndicatorPanel activeIndicators={activeIndicatorNames} customIndicators={customIndicators} onToggle={handleToggleIndicator} onOpenSettings={(name) => name === 'Session Range' && setIsSessionSettingsOpen(true)} isOpen={isIndicatorPanelOpen} onTogglePanel={() => setIsIndicatorPanelOpen(!isIndicatorPanelOpen)} />
-      <SessionIndicatorSettings
-        isOpen={isSessionSettingsOpen}
-        onClose={() => setIsSessionSettingsOpen(false)}
-        onSave={(options) => {
-          setSessionIndicatorOptions(options);
-          setFxnSessionOptions({
-            showAsian: options.sessions?.[0]?.enabled ?? true,
-            showLondon: options.sessions?.[1]?.enabled ?? true,
-            showNY: options.sessions?.[2]?.enabled ?? true,
-            showPrevDayHiLo: options.showDailyDivider ?? true,
-            showLastWeekHiLo: options.showSessionDivider ?? false,
-            showADR: true,
-            asianColor: options.sessions?.[0]?.color ?? FXN_DEFAULT_OPTIONS.asianColor,
-            londonColor: options.sessions?.[1]?.color ?? FXN_DEFAULT_OPTIONS.londonColor,
-            nyColor: options.sessions?.[2]?.color ?? FXN_DEFAULT_OPTIONS.nyColor,
-            estUtcOffset: options.utcOffset ?? FXN_DEFAULT_OPTIONS.estUtcOffset,
-          });
-        }}
-        initialOptions={sessionIndicatorOptions}
-      />
+      <>
+        <IndicatorPanel activeIndicators={activeIndicatorNames} customIndicators={customIndicators} onToggle={handleToggleIndicator} onOpenSettings={(name) => name === 'Session Range' && setIsSessionSettingsOpen(true)} isOpen={isIndicatorPanelOpen} onTogglePanel={() => setIsIndicatorPanelOpen(!isIndicatorPanelOpen)} />
+        <SessionIndicatorSettings
+          isOpen={isSessionSettingsOpen}
+          onClose={() => setIsSessionSettingsOpen(false)}
+          onSave={(options) => {
+            setSessionIndicatorOptions(options);
+            setFxnSessionOptions({
+              showAsian: options.sessions?.[0]?.enabled ?? true,
+              showLondon: options.sessions?.[1]?.enabled ?? true,
+              showNY: options.sessions?.[2]?.enabled ?? true,
+              showPrevDayHiLo: options.showDailyDivider ?? true,
+              showLastWeekHiLo: options.showSessionDivider ?? false,
+              showADR: true,
+              asianColor: options.sessions?.[0]?.color ?? FXN_DEFAULT_OPTIONS.asianColor,
+              londonColor: options.sessions?.[1]?.color ?? FXN_DEFAULT_OPTIONS.londonColor,
+              nyColor: options.sessions?.[2]?.color ?? FXN_DEFAULT_OPTIONS.nyColor,
+              estUtcOffset: options.utcOffset ?? FXN_DEFAULT_OPTIONS.estUtcOffset,
+            });
+          }}
+          initialOptions={sessionIndicatorOptions}
+        />
+      </>
     </div>
   );
 }

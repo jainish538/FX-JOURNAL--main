@@ -27,6 +27,7 @@ import { supabase } from '../../lib/supabase';
 import BacktestSessionList from './BacktestSessionList';
 import BacktestSessionWorkspace from './BacktestSessionWorkspace';
 import CandleImport from './CandleImport';
+import BacktestAnalytics from '../BacktestAnalytics';
 
 type BacktestPage = 'dashboard' | 'sessions' | 'analytics';
 
@@ -170,6 +171,34 @@ export default function BacktestingView({ user }: { user: any }) {
     };
   }, [trades]);
 
+  const equityData = useMemo(() => {
+    const closed = trades
+      .filter(t => String(t.status || '').toLowerCase() === 'closed' || t.exit_time)
+      .sort((a, b) => new Date(a.exit_time || a.entry_time || a.created_at).getTime() - new Date(b.exit_time || b.entry_time || b.created_at).getTime());
+    let balance = 10000;
+    return closed.map(t => {
+      balance += Number(t.profit || 0);
+      return { date: (t.exit_time || t.entry_time || t.created_at) as string, value: balance };
+    });
+  }, [trades]);
+
+  const analyticsTrades = useMemo(() => {
+    if (trades.length > 0) return trades;
+    // fallback: build synthetic trades from monthly stats
+    const year = new Date().getFullYear();
+    return stats.monthly.map((m: any, idx: number) => ({
+      symbol: 'SYN',
+      side: 'buy',
+      entry_time: `${year}-${String(idx + 1).padStart(2, '0')}-01T00:00:00Z`,
+      exit_time: `${year}-${String(idx + 1).padStart(2, '0')}-02T00:00:00Z`,
+      entryPrice: 0,
+      exitPrice: 0,
+      quantity: 0,
+      profit: m.pnl,
+      returnPct: 0,
+    }));
+  }, [trades, stats.monthly]);
+
   if (activeSessionId) {
     return (
       <div className="flex-1 min-h-0 bg-[#050505] overflow-hidden">
@@ -228,7 +257,9 @@ export default function BacktestingView({ user }: { user: any }) {
           >
             {page === 'dashboard' && <ReplayDashboard loading={loadingStats} stats={stats} sessionsCount={sessionsCount} onOpenSessions={() => setPage('sessions')} />}
             {page === 'sessions' && <BacktestSessionList user={user} onSelectSession={setActiveSessionId} />}
-            {page === 'analytics' && <ReplayAnalytics stats={stats} />}
+            {page === 'analytics' && (
+              <BacktestAnalytics trades={analyticsTrades} equityData={equityData} initialBalance={10000} />
+            )}
           </motion.div>
         </AnimatePresence>
       </div>

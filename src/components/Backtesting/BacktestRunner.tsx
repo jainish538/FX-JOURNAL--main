@@ -17,6 +17,7 @@ import { supabase } from '../../lib/supabase';
 import { cn, formatCurrency } from '../../lib/utils';
 import { runBacktest, BacktestResult, Candle } from '../../lib/backtestEngine';
 import ChartView from './ChartView';
+import BacktestAnalytics from '../BacktestAnalytics';
 
 export default function BacktestRunner({ user }: { user: any }) {
   const [loading, setLoading] = useState(false);
@@ -336,6 +337,11 @@ export default function BacktestRunner({ user }: { user: any }) {
                  <div className="border border-white/5 rounded-2xl overflow-hidden bg-[#050505]">
                     <ChartView data={historicalCandles} markers={chartMarkers} height={480} />
                  </div>
+              </div>
+
+              {/* Backtest Analytics (same look as Performance page) */}
+              <div className="mt-6">
+                 <BacktestAnalytics trades={result.trades} equityData={result.equityCurve} initialBalance={params.startingBalance} />
               </div>
 
               {/* Execution Trade History Log */}

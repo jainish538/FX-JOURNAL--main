@@ -21,6 +21,7 @@ import LoungeView from './components/LoungeView';
 import MarketView from './components/MarketView';
 import SettingsView from './components/SettingsView';
 import ToolsView from './components/ToolsView';
+import PineScriptsView from './components/PineScriptsView';
 import TradeModal from './components/TradeModal';
 import BacktestingView from './components/Backtesting/BacktestingView';
 import Login from './components/Login';
@@ -693,6 +694,8 @@ export default function App() {
         return <MarketView />;
       case 'Tools':
         return <ToolsView timezone={timezone} strategies={strategies} />;
+      case 'PineScripts':
+        return <PineScriptsView />;
       case 'Journal':
         return <JournalView trades={liveTrades} timezone={timezone} onUpdateTrade={handleSaveTrade} onDeleteTrade={handleDeleteTrade} />;
       case 'Settings':

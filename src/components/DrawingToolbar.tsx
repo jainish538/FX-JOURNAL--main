@@ -8,13 +8,19 @@ interface DrawingToolbarProps {
 export function DrawingToolbar({ activeTool, onChange }: DrawingToolbarProps) {
   const tools = [
     { id: 'cursor', icon: '⊹', tip: 'Cursor' },
-    { id: 'trendline', icon: '╱', tip: 'Trend Line' },
-    { id: 'triangle', icon: '△', tip: 'Triangle' },
-    { id: 'rectangle', icon: '▭', tip: 'Rectangle' },
-    { id: 'channel', icon: '⋮⋮', tip: 'Parallel Channel' },
-    { id: 'pitchfork', icon: '⌥', tip: 'Pitchfork' },
-    { id: 'fib', icon: '𝔽', tip: 'Fib Retracement' },
-    { id: 'hlines', icon: '≡', tip: 'Horizontal Lines' },
+    { id: 'Trend Line', icon: '╱', tip: 'Trend Line' },
+    { id: 'Arrow', icon: '➤', tip: 'Arrow' },
+    { id: 'Ray', icon: '↗', tip: 'Ray / Extended Line' },
+    { id: 'Horizontal Line', icon: '―', tip: 'Horizontal Line' },
+    { id: 'Horizontal Ray', icon: '⟲', tip: 'Horizontal Ray' },
+    { id: 'Vertical Line', icon: '┃', tip: 'Vertical Line' },
+    { id: 'Rectangle', icon: '▭', tip: 'Rectangle' },
+    { id: 'Circle', icon: '◯', tip: 'Circle' },
+    { id: 'Crosshair', icon: '+', tip: 'Crosshair' },
+    { id: 'Fib Retracement', icon: '𝔽', tip: 'Fib Retracement' },
+    { id: 'Text', icon: 'T', tip: 'Text' },
+    { id: 'Long Position', icon: '▲', tip: 'Long Position' },
+    { id: 'Short Position', icon: '▼', tip: 'Short Position' },
   ];
 
   return (

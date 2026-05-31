@@ -7,6 +7,23 @@ import { cn, formatCurrency } from '../../lib/utils';
 import { getDefaultPositionLevels, getPositionBoxWidth } from '../../lib/positionSizing';
 import { barsFromWidthPx, getDrawingWidthPx } from '../../lib/drawingUtils';
 import { DrawingController, type DrawingToolType } from '../../lib/DrawingController';
+import {
+  DrawingManager,
+  type IDrawing,
+  type Anchor,
+  type DrawingStyle,
+  TrendLine,
+  Arrow,
+  ExtendedLine,
+  HorizontalLine,
+  HorizontalRay,
+  VerticalLine,
+  Rectangle,
+  Circle,
+  CrossLine,
+  FibRetracement,
+  AnchoredText,
+} from 'lightweight-charts-drawing';
 
 interface ChartViewProps {
   data: any[];
@@ -20,12 +37,14 @@ interface ChartViewProps {
   pendingDrawingPoints?: any[];
   onChartPointClick?: (point: { time: any; price: number, direction?: 'BUY' | 'SELL' }) => void;
   onChartReady?: (ready: boolean) => void;
-  onChartInstance?: (chart: any | null, series: any | null, container: HTMLElement | null) => void;
+  onChartInstance?: (chart: any | null, series: any | null, container: HTMLElement | null, drawingManager?: DrawingManager | null) => void;
   onChartError?: (message: string) => void;
   selectedDrawingId?: string | null;
   onSelectDrawing?: (id: string | null, position: { x: number, y: number } | null) => void;
   onUpdateDrawingPoints?: (id: string, points: any[]) => void;
   onUpdateDrawing?: (id: string, updates: { points?: any[]; style?: Record<string, unknown> }) => void;
+  onAddDrawing?: (drawing: any) => void;
+  onDeleteDrawing?: (id: string) => void;
   activeTrades?: any[];
   closedTrades?: any[];
   onCloseTrade?: (tradeId: string) => void;
@@ -105,6 +124,8 @@ export default function ChartView({
   onChartError,
   selectedDrawingId,
   onSelectDrawing,
+  onAddDrawing,
+  onDeleteDrawing,
   onUpdateDrawingPoints,
   onUpdateDrawing,
   activeTrades = [],
@@ -140,15 +161,24 @@ export default function ChartView({
 
   const activeDrawingToolRef = useRef<string | null>(activeDrawingTool ?? null);
   const drawingControllerRef = useRef<DrawingController | null>(null);
+  const chartManagerRef = useRef<DrawingManager | null>(null);
+  const drawingManagerEventsRef = useRef<Array<() => void>>([]);
+  const syncingDrawingsRef = useRef(false);
+  const pendingManagerUpdateRef = useRef<{ id: string; points: any[] } | null>(null);
+  const managerUpdateTimerRef = useRef<any>(null);
   const onChartPointClickRef = useRef(onChartPointClick);
   const onSelectDrawingRef = useRef(onSelectDrawing);
   const onUpdateDrawingPointsRef = useRef(onUpdateDrawingPoints);
   const selectedDrawingIdRef = useRef<string | null>(selectedDrawingId ?? null);
   const onUpdateTradeRef = useRef(onUpdateTrade);
+  const onAddDrawingRef = useRef(onAddDrawing);
+  const onDeleteDrawingRef = useRef(onDeleteDrawing);
 
   useEffect(() => { activeDrawingToolRef.current = activeDrawingTool ?? null; }, [activeDrawingTool]);
   useEffect(() => { onChartPointClickRef.current = onChartPointClick; }, [onChartPointClick]);
   useEffect(() => { onSelectDrawingRef.current = onSelectDrawing; }, [onSelectDrawing]);
+  useEffect(() => { onAddDrawingRef.current = onAddDrawing; }, [onAddDrawing]);
+  useEffect(() => { onDeleteDrawingRef.current = onDeleteDrawing; }, [onDeleteDrawing]);
   useEffect(() => { onUpdateDrawingPointsRef.current = onUpdateDrawingPoints; }, [onUpdateDrawingPoints]);
   useEffect(() => { onUpdateDrawingRef.current = onUpdateDrawing; }, [onUpdateDrawing]);
   useEffect(() => { selectedDrawingIdRef.current = selectedDrawingId ?? null; }, [selectedDrawingId]);
@@ -209,6 +239,117 @@ export default function ChartView({
     return (lastT + (logical - (formattedData.length - 1)) * averageBarSeconds) as Time;
   }, [formattedData, averageBarSeconds]);
 
+  const LEGACY_TO_MANAGER_TOOL_MAP: Record<string, string> = {
+    'Trend Line': 'trend-line',
+    'Arrow': 'arrow',
+    'Ray': 'extended-line',
+    'Horizontal Line': 'horizontal-line',
+    'Horizontal Ray': 'horizontal-ray',
+    'Vertical Line': 'vertical-line',
+    'Rectangle': 'rectangle',
+    'Circle': 'circle',
+    'Crosshair': 'cross-line',
+    'Fib Retracement': 'fib-retracement',
+    'Text': 'anchored-text',
+  };
+
+  const MANAGER_TO_LEGACY_TYPE_MAP: Record<string, string> = {
+    'trend-line': 'Trend Line',
+    'arrow': 'Arrow',
+    'extended-line': 'Ray',
+    'horizontal-line': 'Horizontal Line',
+    'horizontal-ray': 'Horizontal Ray',
+    'vertical-line': 'Vertical Line',
+    'rectangle': 'Rectangle',
+    'circle': 'Circle',
+    'cross-line': 'Crosshair',
+    'fib-retracement': 'Fib Retracement',
+    'anchored-text': 'Text',
+  };
+
+  const isManagerTool = (tool?: string | null) => !!tool && Object.prototype.hasOwnProperty.call(LEGACY_TO_MANAGER_TOOL_MAP, tool);
+  const getManagerToolType = (tool?: string | null) => tool ? LEGACY_TO_MANAGER_TOOL_MAP[tool] : null;
+
+  const normalizeDrawingStyle = (style: any): Partial<DrawingStyle> => {
+    const color = style?.color || '#f8fafc';
+    return {
+      lineColor: color,
+      lineWidth: style?.lineWidth ?? 1,
+      lineDash: style?.lineStyle === 'dashed' ? [4, 4] : undefined,
+      fillColor: style?.fillColor || (style?.color ? `${style.color}22` : undefined),
+      fillOpacity: style?.fillOpacity ?? 0.18,
+      labelColor: color,
+    };
+  };
+
+  const buildManagerDrawing = (drawing: any): IDrawing | null => {
+    const anchors: Anchor[] = (drawing.points || [])
+      .map((p: any) => {
+        const time = normalizeChartTime(p.time, useBusinessDayTime);
+        return time === null ? null : { time, price: Number(p.price) };
+      })
+      .filter(Boolean) as Anchor[];
+
+    if (anchors.length === 0) return null;
+    const style = normalizeDrawingStyle(drawing.style || {});
+    const id = drawing.id || `manager-${Date.now()}`;
+
+    switch (drawing.type) {
+      case 'Trend Line':
+        return new TrendLine(id, anchors, style);
+      case 'Arrow':
+        return new Arrow(id, anchors, style);
+      case 'Ray':
+        return new ExtendedLine(id, anchors, style, { extendLeft: true, extendRight: true });
+      case 'Horizontal Line':
+        return new HorizontalLine(id, anchors, style);
+      case 'Horizontal Ray':
+        return new HorizontalRay(id, anchors, style);
+      case 'Vertical Line':
+        return new VerticalLine(id, anchors, style);
+      case 'Rectangle':
+        return new Rectangle(id, anchors, style);
+      case 'Circle':
+        return new Circle(id, anchors, style);
+      case 'Crosshair':
+        return new CrossLine(id, anchors, style);
+      case 'Fib Retracement':
+        return new FibRetracement(id, anchors, style);
+      case 'Text': {
+        const textDrawing = new AnchoredText(id, anchors, style);
+        if (drawing.text) textDrawing.setText(String(drawing.text));
+        return textDrawing;
+      }
+      default:
+        return null;
+    }
+  };
+
+  const normalizeManagerDrawing = (drawing: IDrawing): any => ({
+    id: drawing.id,
+    type: MANAGER_TO_LEGACY_TYPE_MAP[drawing.type] ?? drawing.type,
+    points: drawing.anchors.map((anchor) => ({ time: anchor.time, price: anchor.price })),
+    style: {
+      color: drawing.style?.lineColor || '#f8fafc',
+      lineWidth: drawing.style?.lineWidth ?? 1,
+      lineStyle: drawing.style?.lineDash ? 'dashed' : 'solid',
+    },
+    text: typeof (drawing as any).getText === 'function' ? (drawing as any).getText() : undefined,
+  });
+
+  const scheduleManagerUpdate = (id: string, points: any[]) => {
+    pendingManagerUpdateRef.current = { id, points };
+    if (managerUpdateTimerRef.current) {
+      clearTimeout(managerUpdateTimerRef.current);
+    }
+    managerUpdateTimerRef.current = setTimeout(() => {
+      if (pendingManagerUpdateRef.current) {
+        onUpdateDrawingRef.current?.(pendingManagerUpdateRef.current.id, { points: pendingManagerUpdateRef.current.points });
+        pendingManagerUpdateRef.current = null;
+      }
+    }, 150);
+  };
+
   const timeToUnix = useCallback((time: any): number => {
     const normalized = normalizeChartTime(time, false);
     if (typeof normalized === 'number') return normalized;
@@ -224,11 +365,13 @@ export default function ChartView({
     return (base + seconds) as Time;
   }, [timeToUnix]);
 
-  // 1. Chart Initialization - Runs ONCE
+  // 1. Chart Initialization - Runs when container has a valid size
   useEffect(() => {
-    if (!chartContainerRef.current) return;
+    let ro: ResizeObserver | null = null;
+    const init = () => {
+      if (!chartContainerRef.current || chartRef.current) return;
 
-    const chart = createChart(chartContainerRef.current, {
+      const chart = createChart(chartContainerRef.current, {
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: '#030304' },
@@ -334,7 +477,8 @@ export default function ChartView({
       scaleMargins: { top: 0.82, bottom: 0 },
     });
 
-    chartRef.current = chart;
+    
+      chartRef.current = chart;
     seriesRef.current = series;
     histSeriesRef.current = histSeries;
     volumeSeriesRef.current = volumeSeries;
@@ -345,7 +489,11 @@ export default function ChartView({
       const price = series.coordinateToPrice(param.point.y);
       const time = getChartTime(chart, param.point.x);
 
-      if (tool && tool !== 'cursor' && price !== null && time !== null) {
+      // Long/Short Position are handled by DrawingController -> onDrawStart -> onChartPointClick
+      // to avoid double-fire, skip them here in subscribeClick
+      const isPositionTool = tool === 'Long Position' || tool === 'Short Position';
+      const isManagerDrawingTool = isManagerTool(tool);
+      if (tool && tool !== 'cursor' && !isPositionTool && !isManagerDrawingTool && price !== null && time !== null) {
         onChartPointClickRef.current?.({ time, price });
       } else if (price !== null) {
         const x = param.point.x;
@@ -377,7 +525,34 @@ export default function ChartView({
       }
     });
 
-    // Initialize Drawing Controller
+    // Initialize Drawing Manager alongside the legacy controller
+    const drawingManager = new DrawingManager();
+    drawingManager.attach(chart, series, chartContainerRef.current);
+    chartManagerRef.current = drawingManager;
+
+    drawingManagerEventsRef.current = [
+      drawingManager.on('drawing:added', (event) => {
+        if (syncingDrawingsRef.current) return;
+        if (!event.drawing) return;
+        onAddDrawingRef.current?.(normalizeManagerDrawing(event.drawing));
+      }),
+      drawingManager.on('drawing:updated', (event) => {
+        if (syncingDrawingsRef.current || !event.drawing) return;
+        scheduleManagerUpdate(event.drawing.id, event.drawing.anchors.map((a: Anchor) => ({ time: a.time, price: a.price })));
+      }),
+      drawingManager.on('drawing:removed', (event) => {
+        if (!event.drawingId) return;
+        onDeleteDrawingRef.current?.(event.drawingId);
+      }),
+      drawingManager.on('drawing:selected', (event) => {
+        onSelectDrawingRef.current?.(event.drawingId ?? null, null);
+      }),
+      drawingManager.on('drawing:deselected', () => {
+        onSelectDrawingRef.current?.(null, null);
+      }),
+    ];
+
+    // Initialize Drawing Controller (legacy mode for position tools and fallback interactions)
     if (chartContainerRef.current) {
       drawingControllerRef.current = new DrawingController(
         chart,
@@ -400,16 +575,51 @@ export default function ChartView({
       );
     }
 
-    onChartReady?.(true);
-    onChartInstance?.(chart, series, chartContainerRef.current);
+      onChartReady?.(true);
+      onChartInstance?.(chart, series, chartContainerRef.current, drawingManager);
+    };
+
+    // Ensure container has a minimum height to avoid -1 warnings
+    if (chartContainerRef.current) {
+      const el = chartContainerRef.current;
+      if (!el.style.minHeight) el.style.minHeight = '200px';
+    }
+
+    // Use ResizeObserver to wait until the container has size before creating chart
+    if (chartContainerRef.current && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        const rect = chartContainerRef.current?.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          init();
+          if (ro) {
+            ro.disconnect();
+            ro = null;
+          }
+        }
+      });
+      ro.observe(chartContainerRef.current);
+    } else {
+      // Fallback: initialize immediately
+      init();
+    }
 
     return () => {
-      drawingControllerRef.current?.destroy();
-      chart.remove();
+      if (ro) ro.disconnect();
+      // Cleanup chart if it was created
+      try {
+        drawingControllerRef.current?.destroy();
+      } catch (e) {}
+      try {
+        drawingManagerEventsRef.current.forEach((unsubscribe) => unsubscribe());
+        drawingManagerEventsRef.current = [];
+      } catch (e) {}
+      try {
+        chartRef.current && (chartRef.current.remove());
+      } catch (e) {}
       chartRef.current = null;
       seriesRef.current = null;
     };
-  }, []); // Truly empty dependency array for initialization
+  }, []); // Run once
 
   useEffect(() => {
     if (!chartRef.current) return;
@@ -463,6 +673,44 @@ export default function ChartView({
       });
     }
   }, [showVolume]);
+
+  useEffect(() => {
+    const manager = chartManagerRef.current;
+    if (!manager) return;
+
+    syncingDrawingsRef.current = true;
+    manager.clearAll();
+    drawings
+      .filter((d) => d.type !== 'Long Position' && d.type !== 'Short Position')
+      .forEach((drawing) => {
+        const managerDrawing = buildManagerDrawing(drawing);
+        if (managerDrawing) {
+          manager.addDrawing(managerDrawing);
+        }
+      });
+    syncingDrawingsRef.current = false;
+  }, [drawings]);
+
+  useEffect(() => {
+    const manager = chartManagerRef.current;
+    if (!manager) return;
+    if (selectedDrawingId) {
+      manager.selectDrawing(selectedDrawingId);
+    } else {
+      manager.deselectAll();
+    }
+  }, [selectedDrawingId]);
+
+  useEffect(() => {
+    const managerTool = isManagerTool(activeDrawingTool);
+    if (drawingControllerRef.current) {
+      drawingControllerRef.current.setMode(managerTool ? null : (activeDrawingTool as DrawingToolType));
+    }
+    if (chartManagerRef.current) {
+      chartManagerRef.current.setActiveTool(managerTool ? getManagerToolType(activeDrawingTool) : null);
+    }
+    chartRef.current?.applyOptions({ handleScroll: !managerTool, handleScale: !managerTool });
+  }, [activeDrawingTool]);
 
   // 2. Data Formatting
   const formatCandleData = useCallback((arr: any[]) => {
@@ -526,14 +774,33 @@ export default function ChartView({
         volumeSeriesRef.current.setData([]);
       }
 
-      // Update Drawing Controller Mode
+      // Update Drawing Controller / DrawingManager mode
+      const managerTool = isManagerTool(activeDrawingTool);
       if (drawingControllerRef.current) {
-        drawingControllerRef.current.setMode(activeDrawingTool as DrawingToolType);
+        drawingControllerRef.current.setMode(managerTool ? null : (activeDrawingTool as DrawingToolType));
       }
+      if (chartManagerRef.current) {
+        chartManagerRef.current.setActiveTool(managerTool ? getManagerToolType(activeDrawingTool) : null);
+      }
+      chartRef.current?.applyOptions({ handleScroll: !managerTool, handleScale: !managerTool });
 
       // Fit content on initial load if not many candles
       if (formattedData.length + (historicalData?.length || 0) < 1000 && isInitialMount.current) {
         chartRef.current?.timeScale().fitContent();
+      }
+
+      // Ensure the latest candle is visible immediately (avoid needing to 'play' one candle)
+      try {
+        const ts = chartRef.current?.timeScale();
+        if (ts && typeof ts.scrollToRealTime === 'function') {
+          ts.scrollToRealTime();
+        } else if (ts && typeof ts.scrollToPosition === 'function') {
+          // attempt to scroll to the last logical position
+          const pos = Math.max(0, formattedData.length - 1);
+          ts.scrollToPosition(pos, true as any);
+        }
+      } catch (err) {
+        // ignore
       }
 
       // Hide skeleton after initial data load
@@ -667,14 +934,14 @@ export default function ChartView({
   const handleSvgPointerDown = (e: any) => {
     // Only handle clicks if we are not actively drawing a new tool
     if (activeDrawingToolRef.current && activeDrawingToolRef.current !== 'cursor') return;
-    
+
     const rect = chartContainerRef.current?.getBoundingClientRect();
     if (!rect) return;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const price = seriesRef.current?.coordinateToPrice(y);
     const time = chartRef.current ? getChartTime(chartRef.current, x) : null;
-    
+
     if (price !== null) {
       const hit = (renderedDrawingsRef.current || []).find(d => {
         if (!d.screenPoints || d.screenPoints.length === 0) return false;
@@ -776,7 +1043,14 @@ export default function ChartView({
       />
 
       <svg
-        className={cn("absolute inset-0 z-10 w-full h-full", (activeDrawingTool || selectedDrawingId || dragHandle || tradeDragHandle) ? "pointer-events-auto" : "pointer-events-none")}
+        className={cn(
+          "absolute inset-0 z-10 w-full h-full",
+          ((activeDrawingTool && activeDrawingTool !== 'cursor') || (selectedDrawingId && !dragHandle && !tradeDragHandle))
+            ? "pointer-events-none" // Allow events to pass through to DrawingController
+            : (selectedDrawingId || dragHandle || tradeDragHandle)
+              ? "pointer-events-auto"
+              : "pointer-events-none"
+        )}
         onPointerDown={handleSvgPointerDown}
         onPointerMove={handleSvgPointerMove}
         onPointerUp={() => { setDragHandle(null); setTradeDragHandle(null); }}
@@ -788,7 +1062,7 @@ export default function ChartView({
           </marker>
         </defs>
 
-        {renderedDrawings.map(d => {
+        {!chartManagerRef.current && renderedDrawings.map(d => {
           const isSelected = d.id === selectedDrawingId;
           const color = d.style?.color || '#f8fafc';
           const points = d.screenPoints || [];
@@ -1033,12 +1307,14 @@ export default function ChartView({
         })}
 
         {renderedTrades.map(t => {
+          // Only render active (open) trades with their live entry line
           if (t.entryY === null || t.entryX === null) return null;
           const labelX = Math.max(t.entryX + 10, 50);
           const tpAmount = t.take_profit ? Math.abs(t.take_profit - t.entry_price) : 0;
           const slAmount = t.stop_loss ? Math.abs(t.stop_loss - t.entry_price) : 0;
           return (
             <g key={t.id}>
+              {/* Entry line with label - only shown for OPEN active trades */}
               <line x1={0} y1={t.entryY} x2="100%" y2={t.entryY} stroke="#3b82f6" strokeDasharray="4 4" strokeWidth="1.5" />
               <PriceTag
                 x={labelX}
@@ -1075,7 +1351,7 @@ export default function ChartView({
           );
         })}
 
-        {/* Closed Trades Lines */}
+        {/* Closed Trades Lines - only show diagonal entry->exit path, NO entry horizontal line */}
         {closedTrades?.map(t => {
           if (!t.entry_time || !t.exit_time || !t.entry_price || !t.exit_price) return null;
           const ts = chartRef.current?.timeScale();
@@ -1098,33 +1374,36 @@ export default function ChartView({
           const profitAmount = Number(t.profit || 0);
           const priceDiff = Math.abs(Number(t.exit_price) - Number(t.entry_price));
           const pips = (priceDiff * 10000).toFixed(0);
+          const labelX = x1 !== null ? Math.max(10, x1 + 8) : 10;
 
           return (
-            <g key={`closed-${t.id}`} opacity="0.6">
-              {/* Exit line only (no entry line for closed trades) */}
+            <g key={`closed-${t.id}`} opacity="0.65">
+              {/* Diagonal line from entry to exit — NO horizontal "BUY @ price" line */}
               <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={color} strokeWidth="1.5" strokeDasharray="3 3" />
-              {/* Entry circle */}
-              <circle cx={x0} cy={y0} r="3" fill={color} />
-              {/* Exit circle */}
+              {/* Entry dot */}
+              <circle cx={x0} cy={y0} r="3" fill={color} opacity="0.7" />
+              {/* Exit dot */}
               <circle cx={x1} cy={y1} r="4" fill={color} stroke="white" strokeWidth="1" />
 
-              {/* Profit/Loss label at exit price */}
-              <foreignObject x={Math.max(10, x1 + 8)} y={y1 - 20} width="160" height="36">
+              {/* Compact result label at exit */}
+              <foreignObject x={labelX} y={y1 - 18} width="160" height="34">
                 <div className={cn(
-                  "flex flex-col rounded-lg border px-2 py-1 text-[8px] font-black uppercase h-full justify-center",
+                  "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[8px] font-black uppercase h-full",
                   isProfit
-                    ? "border-[#10b981]/40 bg-[#10b981]/12 text-[#10b981]"
-                    : "border-[#ef4444]/40 bg-[#ef4444]/12 text-[#ef4444]"
+                    ? "border-[#10b981]/40 bg-[#10b981]/10 text-[#10b981]"
+                    : "border-[#ef4444]/40 bg-[#ef4444]/10 text-[#ef4444]"
                 )}>
-                  <span className="text-[7px] opacity-70">EXIT {Number(t.exit_price).toFixed(5)}</span>
-                  <span>{isProfit ? '+' : ''}{formatCurrency(profitAmount)} ({pips}pips)</span>
+                  <span className="opacity-60">{t.side?.toUpperCase()}</span>
+                  <span className="opacity-40">|</span>
+                  <span>{isProfit ? '+' : ''}{formatCurrency(profitAmount)}</span>
+                  <span className="opacity-50">({pips}p)</span>
                 </div>
               </foreignObject>
             </g>
           );
         })}
         {/* Ghost Drawing Preview */}
-        {activeDrawingTool && hoverPoint && (
+        {activeDrawingTool && hoverPoint && !isManagerTool(activeDrawingTool) && (
           <g opacity="0.5">
             {(() => {
               const x = chartRef.current?.timeScale().timeToCoordinate(hoverPoint.time);

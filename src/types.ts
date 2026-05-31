@@ -166,4 +166,4 @@ export interface EquitySnapshot {
   equity: number;
 }
 
-export type ViewType = 'Dashboard' | 'Trades' | 'Journal' | 'Analysis' | 'Performance' | 'Trade Analysis' | 'Traders Lounge' | 'Tools' | 'Settings' | 'AI Report' | 'Market' | 'AI Assistant' | 'Backtesting';
+export type ViewType = 'Dashboard' | 'Trades' | 'Journal' | 'Analysis' | 'Performance' | 'Trade Analysis' | 'Traders Lounge' | 'Tools' | 'Settings' | 'AI Report' | 'Market' | 'AI Assistant' | 'Backtesting' | 'PineScripts';

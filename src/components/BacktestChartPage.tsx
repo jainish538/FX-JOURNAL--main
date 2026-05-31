@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback, useRef as useRef2 } from 'react';
 import { IChartApi, ISeriesApi } from 'lightweight-charts';
 import { DrawingToolbar } from './DrawingToolbar';
+import ChartView from './Backtesting/ChartView';
+import BacktestAnalytics from './BacktestAnalytics';
 import { ReplayControls } from './ReplayControls';
 import { SessionBoxOverlay } from './SessionBoxOverlay';
 import { PositionToolOverlay } from './PositionToolOverlay';
@@ -43,6 +45,9 @@ interface BacktestChartPageProps {
   candles: Candle[];
   positionTools?: PositionTool[];
   drawings?: Drawing[];
+  trades?: any[];
+  equityData?: { date: string; value: number }[];
+  initialBalance?: number;
   onDrawingSelect?: (drawingId: string | null, position: { x: number; y: number } | null) => void;
   onDrawingUpdate?: (drawingId: string, updates: Partial<Drawing>) => void;
   onDrawingDelete?: (drawingId: string) => void;
@@ -56,6 +61,9 @@ export function BacktestChartPage({
   candles,
   positionTools = [],
   drawings = [],
+  trades = [],
+  equityData = [],
+  initialBalance = 10000,
   onDrawingSelect,
   onDrawingUpdate,
   onDrawingDelete,
@@ -219,45 +227,52 @@ export function BacktestChartPage({
         <LeftSidebar activeTool={activeTool} onChange={setActiveTool} />
 
         {/* CHART + overlays */}
-        <div
-          style={{
-            flex: 1,
-            position: 'relative',
-            overflow: 'hidden',
-          }}
-        >
-          <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
-
-          {/* Session boxes overlay */}
-          <SessionBoxOverlay
-            chart={chartRef.current}
-            sessions={[]}
-            candles={candles}
+        <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+          <ChartView
+            data={candles}
+            historicalData={[]}
+            equityCurve={[]}
+            drawings={drawings}
+            markers={[]}
+            height={'100%'}
+            activeDrawingTool={activeTool}
+            onChartPointClick={(p) => {
+              // route chart clicks to parent's handlers
+              // for one-click placement tools (positions) we may treat as buy/sell
+              // simple behavior: if tool is Long/Short, call onPositionModify or onPositionClose as needed
+              console.log('chart click', p);
+            }}
+            onChartReady={() => {}}
+            onChartInstance={(chart, series, container) => {
+              chartRef.current = chart as any;
+              seriesRef.current = series as any;
+              if (containerRef && containerRef.current == null && container) containerRef.current = container as HTMLDivElement;
+            }}
+            onSelectDrawing={(id, pos) => {
+              setSelectedDrawing(drawings.find(d => d.id === id) as any);
+            }}
+            onAddDrawing={(d) => {
+              onDrawingUpdate?.(d.id || `drawing-${Date.now()}`, d as any);
+            }}
+            onDeleteDrawing={(id) => {
+              onDrawingDelete?.(id as string);
+            }}
+            onUpdateDrawingPoints={(id, points) => {
+              onDrawingUpdate?.(id, { points } as any);
+            }}
+            onUpdateDrawing={(id, updates) => {
+              onDrawingUpdate?.(id, updates as any);
+            }}
+            onHoverChange={() => {}}
           />
 
-          {/* Position tool overlay */}
-          <PositionToolOverlay
-            chart={chartRef.current}
-            tools={positionTools}
-            onClose={(toolId) => {
-              if (onPositionClose) onPositionClose(toolId);
-            }}
-            onModify={(toolId, updates) => {
-              if (onPositionModify) onPositionModify(toolId, updates);
-            }}
-          />
+          <SessionBoxOverlay chart={chartRef.current} sessions={[]} candles={candles} />
+          <PositionToolOverlay chart={chartRef.current} tools={positionTools} onClose={(toolId) => { if (onPositionClose) onPositionClose(toolId); }} onModify={(toolId, updates) => { if (onPositionModify) onPositionModify(toolId, updates); }} />
 
-          {/* Drawing edit floating toolbar */}
           {selectedDrawing && (
-            <DrawingEditToolbar
-              drawing={selectedDrawing}
-              chart={chartRef.current}
-              onChange={handleDrawingUpdate}
-              onDelete={handleDrawingDelete}
-            />
+            <DrawingEditToolbar drawing={selectedDrawing} chart={chartRef.current} onChange={handleDrawingUpdate} onDelete={handleDrawingDelete} />
           )}
 
-          {/* Star favorites button */}
           <StarFavoriteButton sessionId={sessionId} />
         </div>
 
@@ -306,6 +321,19 @@ export function BacktestChartPage({
           ))}
         </div>
       </div>
+
+      {/* Analytics panel (above bottom bar) */}
+      {bottomTab === 'analytics' && (
+        <div style={{
+          height: 360,
+          borderTop: '1px solid #1f2937',
+          background: '#070707',
+          padding: 16,
+          overflow: 'auto',
+        }}>
+          <BacktestAnalytics trades={trades} equityData={equityData} initialBalance={initialBalance} />
+        </div>
+      )}
 
       {/* BOTTOM BAR */}
       <div

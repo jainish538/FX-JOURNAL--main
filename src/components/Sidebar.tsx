@@ -76,6 +76,7 @@ export default function Sidebar({
       ]
     },
     { name: 'Market' as ViewType, icon: Globe },
+    { name: 'PineScripts' as ViewType, icon: FileText },
     aiEnabled ? { name: 'AI Report' as ViewType, icon: Bot, isPro: true } : null,
     { name: 'Traders Lounge' as ViewType, icon: Users },
     { name: 'Tools' as ViewType, icon: Wrench },

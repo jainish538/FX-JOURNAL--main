@@ -37,40 +37,83 @@ export class DrawingController {
       // Disable chart default dragging/panning behavior while drawing
       this._chart.applyOptions({ 
         handleScroll: false, 
-        handleScale: false 
+        handleScale: false
       });
       this._container.style.cursor = 'crosshair';
     } else {
-      this._chart.applyOptions({ 
-        handleScroll: true, 
-        handleScale: true 
-      });
-      this._container.style.cursor = 'default';
-      this._reset();
+      this.reset();
     }
   }
 
-  private _reset() {
+  public reset() {
     this._isDrawing = false;
     this._firstPoint = null;
+    this._activeTool = null;
+    
+    // Check if chart is destroyed before applying options
+    try {
+      this._chart.applyOptions({ 
+        handleScroll: true, 
+        handleScale: true
+      });
+    } catch (e) {
+      // ignore
+    }
+    this._container.style.cursor = 'default';
   }
 
   private _initEventListeners() {
-    this._container.addEventListener('mousedown', this._onMouseDown.bind(this));
-    this._container.addEventListener('mousemove', this._onMouseMove.bind(this));
+    this._container.addEventListener('mousedown', this._onMouseDown.bind(this), { capture: true, passive: false });
+    this._container.addEventListener('mousemove', this._onMouseMove.bind(this), { capture: true, passive: false });
+    
+    // Add escape key listener to window to cancel drawing
+    this._onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && this._activeTool) {
+        this.reset();
+        this._options.onDrawEnd?.([]); // End with empty points to cancel
+      }
+    };
+    window.addEventListener('keydown', this._onKeyDown, { capture: true, passive: false });
   }
+
+  private _onKeyDown: ((e: KeyboardEvent) => void) | null = null;
 
   private _getChartPoint(e: MouseEvent): DrawingPoint | null {
     const rect = this._container.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const price = this._series.coordinateToPrice(y);
+    let price = (this._series as any).coordinateToPrice(y) as number | null;
     const time = this._options.getChartTime(this._chart, x);
 
-    if (price === null || time === null) return null;
+    // Fallback: try chart price scale if series coordinateToPrice returns null
+    if (price === null || price === undefined) {
+      try {
+        const ps = (this._chart as any).priceScale && (this._chart as any).priceScale('right');
+        if (ps && typeof ps.coordinateToPrice === 'function') {
+          price = ps.coordinateToPrice(y) as number | null;
+        }
+      } catch (err) {
+        // ignore
+      }
+    }
+
+    // Final fallback: use last known series value if available so clicks outside exact plot still place
+    if ((price === null || price === undefined) && (this._series as any).lastValue) {
+      try {
+        const last = (this._series as any).lastValue();
+        if (last && typeof last.price === 'number') price = last.price;
+      } catch (err) {
+        // ignore
+      }
+    }
+
+    if (price === null || price === undefined || time === null) return null;
     return { time, price };
   }
+
+  // Tools that complete on a single click
+  private static ONE_CLICK_TOOLS: DrawingToolType[] = ['Long Position', 'Short Position'];
 
   private _onMouseDown(e: MouseEvent) {
     if (!this._activeTool || e.button !== 0) return;
@@ -78,8 +121,14 @@ export class DrawingController {
     const point = this._getChartPoint(e);
     if (!point) return;
 
-    if (!this._isDrawing) {
-      // First Click
+    const isOneClick = DrawingController.ONE_CLICK_TOOLS.includes(this._activeTool);
+
+    if (isOneClick) {
+      // Single-click placement: fire onDrawStart and immediately reset
+      this._options.onDrawStart?.(point);
+      this.reset();
+    } else if (!this._isDrawing) {
+      // First Click of two-click tools
       this._isDrawing = true;
       this._firstPoint = point;
       this._options.onDrawStart?.(point);
@@ -113,5 +162,9 @@ export class DrawingController {
   public destroy() {
     this._container.removeEventListener('mousedown', this._onMouseDown);
     this._container.removeEventListener('mousemove', this._onMouseMove);
+    if (this._onKeyDown) {
+      window.removeEventListener('keydown', this._onKeyDown);
+    }
+    this.reset();
   }
 }
